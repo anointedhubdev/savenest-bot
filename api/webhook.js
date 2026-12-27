@@ -10,7 +10,7 @@ const SAVER_SESSION = process.env.SESSION_STRING;
 const DB_CHANNEL_ID = String(process.env.DB_CHANNEL_ID || "").replace("-100","");
 const FREE_UNTIL = new Date(process.env.FREE_UNTIL || "2027-01-03T23:59:59Z").getTime();
 const SUPPORT_URL = "https://t.me/anointedhubbot?start=_tgr_af17IfAxOTk0";
-const BANK = " OPay";
+const BANK = " 【entity-OPay¦canonical_name=OPay】";
 const ACCOUNT_NAME = "ANOINTED IFECHIDERE ACHILEFU";
 const ACCOUNT_NUMBER = "6495685019";
 const MASKED_NUMBER = "649****019";
@@ -28,7 +28,6 @@ const send=(chat_id,text,extra={})=>tg("sendMessage",{chat_id,text,parse_mode:"H
 async function adminError(where,e){
   try{await send(ADMIN_ID,`⚠️ <b>SaveNest Error</b>\n${LINE}\nWhere: ${where}\n${String(e.message||e).slice(0,800)}`);}catch(_){}
 }
-// Fast animation: one message only, no sleep, no loading to next
 async function animate(chatId, frames){
   const first=await send(chatId,frames[frames.length-1]);
   return first.result?.message_id;
@@ -331,8 +330,7 @@ module.exports=async(req,res)=>{
       return res.status(200).json({ok:true});
     }
 
-    // Login only when phone/OTP/password format, normal message instant
-    if(!link && (/^\+?\d[\d\s]{6,}$/.test(text) || text.startsWith("/pass "))){
+    if(!link && (/^\+?\d[\d\s]{4,}$/.test(text) || text.startsWith("/pass "))){
       const loginRaw=await dbGet("login:"+userId);
       if(loginRaw){
         const login=JSON.parse(loginRaw);
@@ -387,7 +385,7 @@ module.exports=async(req,res)=>{
         catch(e){if(e.message==="NOT_IN_CHANNEL")await fetchAndDeliver(SAVER_SESSION,chatId,link);else throw e;}
       }else await fetchAndDeliver(SAVER_SESSION,chatId,link);
     }catch(e){
-      await adminError("download user "+userId,e);
+      if(e.message!=="NOT_IN_CHANNEL") await adminError("download user "+userId,e);
       if(e.message==="NOT_IN_CHANNEL") await send(chatId,`❌ <b>Access Required</b>\n${LINE}\nConnect your account,\nthen send the link again.`,{reply_markup:{inline_keyboard:[[{text:"🔐 Connect My Account",callback_data:"connect"}],[{text:"🆘 Contact Support",url:SUPPORT_URL}]]}});
       else await send(chatId,"❌ "+e.message);
     }finally{if(loadingId)await tg("deleteMessage",{chat_id:chatId,message_id:loadingId});}
