@@ -10,10 +10,11 @@ const SAVER_SESSION = process.env.SESSION_STRING;
 const DB_CHANNEL_ID = String(process.env.DB_CHANNEL_ID || "").replace("-100","");
 const FREE_UNTIL = new Date(process.env.FREE_UNTIL || "2027-01-03T23:59:59Z").getTime();
 const SUPPORT_URL = "https://t.me/anointedhubbot?start=_tgr_af17IfAxOTk0";
-const BANK = "【entity-OPay¦canonical_name=OPay】";
+const BANK = " OPay";
 const ACCOUNT_NAME = "ANOINTED IFECHIDERE ACHILEFU";
 const ACCOUNT_NUMBER = "6495685019";
 const MASKED_NUMBER = "649****019";
+const LINE = "━━━━━━━━━━";
 
 const KEY = crypto.createHash("sha256").update(process.env.ENCRYPTION_KEY || "change-me").digest();
 function encrypt(t){const iv=crypto.randomBytes(12);const c=crypto.createCipheriv("aes-256-gcm",KEY,iv);const e=Buffer.concat([c.update(t,"utf8"),c.final()]);return iv.toString("base64")+":"+c.getAuthTag().toString("base64")+":"+e.toString("base64");}
@@ -26,6 +27,9 @@ async function tg(method, body){
 }
 const send=(chat_id,text,extra={})=>tg("sendMessage",{chat_id,text,parse_mode:"HTML",...extra});
 const typing=(chat_id,action="typing")=>tg("sendChatAction",{chat_id,action});
+async function adminError(where,e){
+  try{await send(ADMIN_ID,`⚠️ <b>SaveNest Error</b>\n${LINE}\nWhere: ${where}\n${String(e.message||e).slice(0,800)}`);}catch(_){}
+}
 async function animate(chatId, frames){
   const first=await send(chatId,frames[0]);
   const id=first.result?.message_id;
@@ -36,45 +40,75 @@ async function animate(chatId, frames){
   return id;
 }
 
+// Buttons only where needed
 const mainKeyboard={reply_markup:{inline_keyboard:[
   [{text:"📥 Save Media",callback_data:"help"},{text:"💎 Premium",callback_data:"premium"}],
   [{text:"🔐 Connect",callback_data:"connect"},{text:"📜 Terms",callback_data:"terms"}],
   [{text:"🆘 Support",url:SUPPORT_URL}],
 ]}};
+const backKeyboard={reply_markup:{inline_keyboard:[[{text:"⬅️ Back",callback_data:"back"}]]}};
+const termsKeyboard={reply_markup:{inline_keyboard:[[{text:"✅ I Agree",callback_data:"agree"},{text:"❌ No",callback_data:"disagree"}]]}};
 
-const TERMS = `𝗦𝗮𝘃𝗲𝗡𝗲𝘀𝘁 𝗧𝗲𝗿𝗺𝘀 𝗮𝗻𝗱 𝗣𝗼𝗹𝗶𝗰𝗶𝗲𝘀
-━━━━━━━━━━━━━━━━━━
-Welcome to SaveNest, a smart Telegram media saver. By using this service, you agree to these terms.
+const TERMS = `𝗦𝗮𝘃𝗲𝗡𝗲𝘀𝘁 𝗧𝗲𝗿𝗺𝘀
+${LINE}
+Smart Telegram media saver.
+By using this service,
+you agree to these terms.
 
 <b>1. Service</b>
-SaveNest helps you save media from Telegram post links you provide and have access to. We do not guarantee every link will work. Posts may fail if deleted, restricted, too large, or unavailable.
+Save media from post links
+you provide and can access.
+Some links may fail if post
+is deleted or too large.
 
-<b>2. User Responsibility</b>
-You are responsible for links you submit and how you use saved media. Only save content for lawful personal use and respect copyright and owner rights. Do not use this service for fraud, spam, harassment, resale of another person's content, or any illegal activity.
+<b>2. Your Responsibility</b>
+Only save content for lawful
+personal use. Respect copyright
+and owner rights. No fraud,
+spam, resale, or illegal use.
 
 <b>3. Connected Account</b>
-Connecting your Telegram account is optional and only used to process your requests. Your session is encrypted before storage. Never share your OTP or password with any person. Support will never ask for your OTP. You may disconnect anytime with /disconnect, which deletes your stored session.
+Connecting is optional.
+Session is encrypted.
+Never share OTP with anybody.
+Support will never ask OTP.
+Disconnect anytime: /disconnect
 
-Telegram may limit accounts that act unusually or excessively. You accept this risk when connecting an account. Use the service responsibly.
+Telegram may limit accounts
+that act excessively.
+You accept this risk.
 
-<b>4. Free Access and Premium</b>
-Free access is available until 3 January 2027 unless changed due to abuse, cost, or technical reasons. After that, premium is required. Premium is ₦1,000 for 1 week and ₦2,000 for 1 month. Premium starts after admin confirmation and is for one user only. Sharing or reselling premium may lead to removal.
+<b>4. Free and Premium</b>
+Free until 3 Jan 2027.
+Premium: ₦1,000 / week
+Premium: ₦2,000 / month
+One user only. No sharing.
 
-<b>5. Payments and Refunds</b>
-Always confirm account name before transfer. Once premium is activated and used, payment is non-refundable. If payment was made and premium was not activated due to our error, contact support with proof. Fake payment claims will lead to a ban.
+<b>5. Payment</b>
+Confirm account name first.
+Premium starts after approval.
+Used premium is non-refundable.
+Fake payment claim = ban.
 
 <b>6. Privacy</b>
-We store only your user ID, premium expiry, agreement status, and encrypted session if you connect. We do not sell user data. Your session is not shown to other users.
+We store user ID, premium date,
+and encrypted session if connected.
+We do not sell user data.
 
-<b>7. Limits and Availability</b>
-Files above 49MB cannot be sent by bot. Service may pause for maintenance, updates, hosting, or Telegram changes. Features, prices, and terms may be updated. Continued use means acceptance of updates.
+<b>7. Limits</b>
+Files above 49MB cannot send.
+Service may pause for updates
+or Telegram changes.
 
 <b>8. Abuse</b>
-Flooding the bot, using many accounts to abuse free access, attempting to hack the service, or violating these terms may lead to permanent ban without refund.
+Flooding, many accounts,
+or hacking attempt may lead
+to permanent ban.
 
 <b>9. Support</b>
-Contact support with your user ID and screenshot of issue. Do not send OTP, password, or session to support.
-━━━━━━━━━━━━━━━━━━
+Send user ID and screenshot.
+Do not send OTP or password.
+${LINE}
 Tap I Agree to continue.`;
 
 async function openClient(session){
@@ -84,7 +118,7 @@ async function openClient(session){
 async function getDbEntity(client){
   const dialogs=await client.getDialogs({limit:300});
   const found=dialogs.find(d=>String(d.id)==="-100"+DB_CHANNEL_ID||String(d.entity?.id)===DB_CHANNEL_ID);
-  if(!found) throw new Error("System database unavailable. Contact support.");
+  if(!found) throw new Error("DB channel not found. DB_CHANNEL_ID="+DB_CHANNEL_ID+" Check ID and saver admin in SaveNest DB.");
   return found.entity;
 }
 async function dbGet(key){
@@ -141,7 +175,7 @@ async function deliver(client,chatId,msg){
   if(!msg.media){if(caption)await send(chatId,caption.replace(/</g,"&lt;"));return;}
   const buffer=await client.downloadMedia(msg,{});
   if(!buffer?.length) throw new Error("Could not download this media.");
-  if(buffer.length>49*1024*1024) throw new Error("File bigger than 49MB, bot cannot send it yet.");
+  if(buffer.length>49*1024*1024) throw new Error("File bigger than 49MB.");
   let kind="document",filename="file";
   if(msg.photo){kind="photo";filename="photo.jpg";}
   else if(msg.video){kind="video";filename="video.mp4";}
@@ -181,16 +215,17 @@ async function fetchAndDeliver(session,chatId,link){
   }finally{try{await client.disconnect();}catch(e){}}
 }
 
+function dashboardText(){
+  return `𝗦𝗮𝘃𝗲𝗡𝗲𝘀𝘁\n${LINE}\n● Online\n● ${Date.now()<FREE_UNTIL?`Free: ${freeDaysLeft()} days`:"Premium"}\n● Smart Saver\n\nPaste post link.\n${LINE}`;
+}
 function premiumPage(status){
   return {
-    text:`💎 <b>𝗦𝗮𝘃𝗲𝗡𝗲𝘀𝘁 Premium</b>\n━━━━━━━━━━━━━━\nYour plan: <b>${status}</b>\n\n₦1,000 / 1 Week\n₦2,000 / 1 Month\n\nBank: <b>${BANK}</b>\nAccount Name: <b>${ACCOUNT_NAME}</b>\nAccount Number: <b>${MASKED_NUMBER}</b>\n━━━━━━━━━━━━━━\nTap copy button below, confirm name before transfer.`,
+    text:`💎 <b>Premium</b>\n${LINE}\nPlan: <b>${status}</b>\n\n₦1,000 / Week\n₦2,000 / Month\n\nBank: <b>${BANK}</b>\nName: <b>${ACCOUNT_NAME}</b>\nNumber: <b>${MASKED_NUMBER}</b>\n${LINE}\nConfirm name first.`,
     extra:{reply_markup:{inline_keyboard:[
-      [{text:"📋 Copy Account Number",copy_text:{text:ACCOUNT_NUMBER}}],
-      [{text:"📋 Copy Account Name",copy_text:{text:ACCOUNT_NAME}}],
-      [{text:"📋 Copy Bank Name",copy_text:{text:BANK}}],
-      [{text:"✅ I Paid ₦1,000 - 1 Week",callback_data:"paid:7"}],
-      [{text:"✅ I Paid ₦2,000 - 1 Month",callback_data:"paid:30"}],
-      [{text:"🆘 Support",url:SUPPORT_URL}],
+      [{text:"📋 Copy Number",copy_text:{text:ACCOUNT_NUMBER}}],
+      [{text:"📋 Copy Name",copy_text:{text:ACCOUNT_NAME}}],
+      [{text:"✅ Paid ₦1,000",callback_data:"paid:7"}],
+      [{text:"✅ Paid ₦2,000",callback_data:"paid:30"}],
     ]}}
   };
 }
@@ -203,41 +238,41 @@ module.exports=async(req,res)=>{
       await tg("answerCallbackQuery",{callback_query_id:q.id});
       await typing(chatId);
 
-      if(data.startsWith("approve:")&&userId===ADMIN_ID){
+      if(data==="back") await send(chatId,dashboardText(),mainKeyboard);
+      else if(data.startsWith("approve:")&&userId===ADMIN_ID){
         const[,uid,days]=data.split(":");
         await dbSet("premium:"+uid,String(Date.now()+Number(days)*86400000));
-        await send(chatId,`✅ Approved ${uid} for ${days} days`);
-        await send(Number(uid),`🎉 <b>Premium Activated</b>\n━━━━━━━━━━━━━━\n${days} days unlimited access.\nPaste a post link to continue.`,mainKeyboard);
+        await send(chatId,`✅ Approved ${uid}`);
+        await send(Number(uid),`🎉 <b>Premium Active</b>\n${LINE}\n${days} days access.\nPaste post link.`);
       }
-      else if(data==="help") await send(chatId,"📥 <b>Save Media</b>\n━━━━━━━━━━━━━━\n1. Open Telegram post\n2. Tap post > Copy Link\n3. Paste link here\n\nSystem will detect photo, video, audio or file automatically.\n━━━━━━━━━━━━━━",mainKeyboard);
-      else if(data==="terms") await send(chatId,TERMS,{reply_markup:{inline_keyboard:[[{text:"✅ I Agree",callback_data:"agree"},{text:"❌ I Do Not Agree",callback_data:"disagree"}],[{text:"🆘 Support",url:SUPPORT_URL}]]}});
+      else if(data==="help") await send(chatId,`📥 <b>Save Media</b>\n${LINE}\n1. Open post\n2. Copy link\n3. Paste here\n\nAuto detect media.\n${LINE}`,backKeyboard);
+      else if(data==="terms") await send(chatId,TERMS,termsKeyboard);
       else if(data==="agree"){
         await dbSet("agree:"+userId,"yes");
-        await send(chatId,"✅ <b>Terms Accepted</b>\n━━━━━━━━━━━━━━\nYou can now connect your account or paste a post link.",mainKeyboard);
+        await send(chatId,`✅ <b>Terms Accepted</b>\n${LINE}\nTap Connect again.`,{reply_markup:{inline_keyboard:[[{text:"🔐 Connect",callback_data:"connect"}]]}});
       }
-      else if(data==="disagree") await send(chatId,"❌ You must agree to terms before connecting an account.",mainKeyboard);
+      else if(data==="disagree") await send(chatId,"❌ Agree first to connect.",backKeyboard);
       else if(data==="premium"||data==="buy"){
-        const status=userId===ADMIN_ID?"Admin - Unlimited":Date.now()<FREE_UNTIL?`Free Access - ${freeDaysLeft()} day(s) left`:"Premium Required";
+        const status=userId===ADMIN_ID?"Admin":Date.now()<FREE_UNTIL?`Free ${freeDaysLeft()} days`:"Premium Required";
         const page=premiumPage(status);
         await send(chatId,page.text,page.extra);
       }
       else if(data.startsWith("paid:")){
         const days=data.split(":")[1];
-        await send(ADMIN_ID,`💰 <b>Payment Claim</b>\n━━━━━━━━━━━━━━\n${q.from.first_name||""} @${q.from.username||"no username"}\nID: <code>${userId}</code>\nPlan: ${days} days\n\nCheck OPay before approving.`,{reply_markup:{inline_keyboard:[[{text:"✅ Approve",callback_data:`approve:${userId}:${days}`}]]}});
-        await send(chatId,"✅ <b>Sent for confirmation</b>\nYou will receive a message here once approved.");
+        await send(ADMIN_ID,`💰 <b>Payment Claim</b>\n${LINE}\n${q.from.first_name||""}\n@${q.from.username||"none"}\nID: <code>${userId}</code>\nPlan: ${days} days`,{reply_markup:{inline_keyboard:[[{text:"✅ Approve",callback_data:`approve:${userId}:${days}`}]]}});
+        await send(chatId,"✅ Sent for confirmation.");
       }
       else if(data==="connect"){
         const agreed=await dbGet("agree:"+userId);
-        if(!agreed){
-          await send(chatId,TERMS,{reply_markup:{inline_keyboard:[[{text:"✅ I Agree",callback_data:"agree"},{text:"❌ I Do Not Agree",callback_data:"disagree"}]]}});
-        }else{
+        if(!agreed) await send(chatId,TERMS,termsKeyboard);
+        else{
           await dbSet("login:"+userId,JSON.stringify({step:"phone",t:Date.now()}));
-          await animate(chatId,["🔐 <b>Connecting System</b>\n▰▱▱▱▱","🔐 <b>Secure Login</b>\n▰▰▱▱▱\n\nSend your phone number:\n<code>+2348012345678</code>"]);
+          await animate(chatId,["🔐 <b>Connecting</b>\n▰▱▱▱▱",`🔐 <b>Secure Login</b>\n▰▰▱▱▱\n${LINE}\nSend phone:\n<code>+2348012345678</code>`]);
         }
       }
       else if(data==="disconnect"){
         await dbDel("session:"+userId); await dbDel("login:"+userId);
-        await send(chatId,"🚪 <b>Disconnected</b>\nSession deleted successfully.",mainKeyboard);
+        await send(chatId,"🚪 Disconnected.\nSession deleted.");
       }
       return res.status(200).json({ok:true});
     }
@@ -250,51 +285,66 @@ module.exports=async(req,res)=>{
       await typing(chatId);
       await tg("setMyCommands",{commands:[
         {command:"start",description:"Start SaveNest"},
-        {command:"help",description:"How to save media"},
-        {command:"connect",description:"Connect my account"},
-        {command:"disconnect",description:"Disconnect my account"},
-        {command:"premium",description:"Check my plan"},
+        {command:"help",description:"How to save"},
+        {command:"connect",description:"Connect account"},
+        {command:"disconnect",description:"Disconnect"},
+        {command:"premium",description:"My plan"},
         {command:"buy",description:"Buy premium"},
-        {command:"terms",description:"Terms and policies"},
+        {command:"terms",description:"Terms"},
       ]});
-      await send(chatId,`𝗦𝗮𝘃𝗲𝗡𝗲𝘀𝘁\n━━━━━━━━━━━━━━\n● System Online\n● ${Date.now()<FREE_UNTIL?`Free Access: ${freeDaysLeft()} day(s) left`:"Premium System"}\n● Smart Media Saver\n\nPaste a Telegram post link.\nSystem will handle the rest.\n━━━━━━━━━━━━━━`,mainKeyboard);
+      await send(chatId,dashboardText(),mainKeyboard);
       return res.status(200).json({ok:true});
     }
-    if(text==="/terms"){await send(chatId,TERMS,{reply_markup:{inline_keyboard:[[{text:"✅ I Agree",callback_data:"agree"},{text:"❌ I Do Not Agree",callback_data:"disagree"}],[{text:"🆘 Support",url:SUPPORT_URL}]]}});return res.status(200).json({ok:true});}
-    if(text==="/help"){await send(chatId,"📥 <b>Save Media</b>\n━━━━━━━━━━━━━━\nCopy Telegram post link and paste here.\nSystem detects media automatically.\n━━━━━━━━━━━━━━",mainKeyboard);return res.status(200).json({ok:true});}
-    if(text==="/disconnect"){await dbDel("session:"+userId);await send(chatId,"🚪 <b>Disconnected</b>\nSession deleted.",mainKeyboard);return res.status(200).json({ok:true});}
+    if(text==="/testdb"&&userId===ADMIN_ID){
+      let out=`🛠 <b>System Test</b>\n${LINE}\n`;
+      out+=`BOT_TOKEN: ${BOT_TOKEN?"✅":"❌"}\n`;
+      out+=`API_ID: ${API_ID?"✅":"❌"}\n`;
+      out+=`SESSION: ${SAVER_SESSION?"✅":"❌"}\n`;
+      out+=`DB_ID: ${DB_CHANNEL_ID||"❌ empty"}\n`;
+      try{
+        const client=await openClient(SAVER_SESSION);
+        out+=`Saver Login: ✅\n`;
+        const me=await client.getMe();
+        out+=`Saver: @${me.username||me.id}\n`;
+        const entity=await getDbEntity(client);
+        out+=`DB Channel: ✅\n`;
+        await client.sendMessage(entity,{message:"KEY:test:"+Date.now()+"\nok"});
+        out+=`DB Write: ✅\n`;
+        await client.disconnect();
+      }catch(e){out+=`❌ ${String(e.message).slice(0,300)}\n`;}
+      await send(chatId,out);
+      return res.status(200).json({ok:true});
+    }
+    if(text==="/terms"){await send(chatId,TERMS,termsKeyboard);return res.status(200).json({ok:true});}
+    if(text==="/help"){await send(chatId,`📥 <b>Save Media</b>\n${LINE}\nCopy post link.\nPaste here.\n${LINE}`,backKeyboard);return res.status(200).json({ok:true});}
+    if(text==="/disconnect"){await dbDel("session:"+userId);await send(chatId,"🚪 Disconnected.");return res.status(200).json({ok:true});}
     if(text==="/connect"){
       const agreed=await dbGet("agree:"+userId);
-      if(!agreed) await send(chatId,TERMS,{reply_markup:{inline_keyboard:[[{text:"✅ I Agree",callback_data:"agree"},{text:"❌ I Do Not Agree",callback_data:"disagree"}]]}});
+      if(!agreed) await send(chatId,TERMS,termsKeyboard);
       else{
         await dbSet("login:"+userId,JSON.stringify({step:"phone",t:Date.now()}));
-        await animate(chatId,["🔐 <b>Connecting System</b>\n▰▱▱▱▱","🔐 <b>Secure Login</b>\n▰▰▱▱▱\n\nSend phone number:\n<code>+2348012345678</code>"]);
+        await animate(chatId,["🔐 <b>Connecting</b>\n▰▱▱▱▱",`🔐 <b>Secure Login</b>\n▰▰▱▱▱\n${LINE}\nSend phone:\n<code>+2348012345678</code>`]);
       }
       return res.status(200).json({ok:true});
     }
     if(text==="/premium"||text==="/buy"){
-      const status=userId===ADMIN_ID?"Admin - Unlimited":Date.now()<FREE_UNTIL?`Free Access - ${freeDaysLeft()} day(s) left`:"Premium Required";
+      const status=userId===ADMIN_ID?"Admin":Date.now()<FREE_UNTIL?`Free ${freeDaysLeft()} days`:"Premium Required";
       const page=premiumPage(status); await send(chatId,page.text,page.extra);
       return res.status(200).json({ok:true});
     }
-    if(text==="/admin"&&userId===ADMIN_ID){
-      await send(chatId,"🛠 <b>Admin System</b>\n━━━━━━━━━━━━━━\n● Bot Online\n● Database: Telegram Channel\n● Free Until: 2027-01-03\n● Support: Active\n━━━━━━━━━━━━━━",mainKeyboard);
-      return res.status(200).json({ok:true});
-    }
 
-    // Only check login for short non-link messages, so normal next message no load
     if(!link && text.length<=40){
       const loginRaw=await dbGet("login:"+userId);
       if(loginRaw){
         const login=JSON.parse(loginRaw);
-        if(Date.now()-login.t>600000){await dbDel("login:"+userId);await send(chatId,"⏰ Login expired. Send /connect again.");return res.status(200).json({ok:true});}
+        if(Date.now()-login.t>600000){await dbDel("login:"+userId);await send(chatId,"⏰ Login expired.\nSend /connect again.");return res.status(200).json({ok:true});}
         await typing(chatId);
         if(login.step==="phone"){
           const client=await openClient("");
           const result=await client.sendCode({apiId:API_ID,apiHash:API_HASH},text);
           await dbSet("login:"+userId,JSON.stringify({step:"otp",phone:text,phoneCodeHash:result.phoneCodeHash,tempSession:client.session.save(),t:Date.now()}));
           await client.disconnect();
-          await animate(chatId,["🔐 <b>Sending OTP</b>\n▰▰▰▱▱","📩 <b>OTP Sent</b>\n▰▰▰▰▱\n\nCheck your Telegram app.\nSend the code here now:"]);
+          await animate(chatId,["🔐 <b>Sending OTP</b>\n▰▰▰▱▱","📩 <b>OTP Sent</b>\n▰▰▰▰▱\n\nSend code here:"]);
         }else if(login.step==="otp"){
           const client=await openClient(login.tempSession);
           try{
@@ -302,12 +352,12 @@ module.exports=async(req,res)=>{
             await dbSet("session:"+userId,encrypt(client.session.save()));
             await dbDel("login:"+userId);
             await tg("deleteMessage",{chat_id:chatId,message_id:msg.message_id});
-            await animate(chatId,["✅ <b>Verifying</b>\n▰▰▰▰▱","🎉 <b>Account Connected</b>\n▰▰▰▰▰\n━━━━━━━━━━━━━━\nSystem Ready.\nPaste a post link."]);
+            await animate(chatId,["✅ <b>Verifying</b>\n▰▰▰▰▱",`🎉 <b>Connected</b>\n▰▰▰▰▰\n${LINE}\nPaste post link.`]);
           }catch(e){
             if(String(e.message).includes("SESSION_PASSWORD_NEEDED")){
               login.step="password";login.tempSession=client.session.save();login.t=Date.now();
               await dbSet("login:"+userId,JSON.stringify(login));
-              await send(chatId,"🔑 <b>2FA Required</b>\nSend your 2FA password:");
+              await send(chatId,"🔑 Send 2FA password:");
             }else throw e;
           }finally{try{await client.disconnect();}catch(e){}}
         }else if(login.step==="password"){
@@ -316,21 +366,21 @@ module.exports=async(req,res)=>{
           await dbSet("session:"+userId,encrypt(client.session.save()));
           await dbDel("login:"+userId);
           await tg("deleteMessage",{chat_id:chatId,message_id:msg.message_id});
-          await animate(chatId,["✅ <b>Verifying</b>\n▰▰▰▰▱","🎉 <b>Account Connected</b>\n▰▰▰▰▰\n━━━━━━━━━━━━━━\nSystem Ready.\nPaste a post link."]);
+          await animate(chatId,["✅ <b>Verifying</b>\n▰▰▰▰▱",`🎉 <b>Connected</b>\n▰▰▰▰▰\n${LINE}\nPaste post link.`]);
           await client.disconnect();
         }
         return res.status(200).json({ok:true});
       }
     }
 
-    if(!link){await send(chatId,"Paste a Telegram post link, or tap a button below.\n━━━━━━━━━━━━━━",mainKeyboard);return res.status(200).json({ok:true});}
+    if(!link){await send(chatId,"Paste post link.");return res.status(200).json({ok:true});}
     if(!(await isPremium(userId))){
-      await send(chatId,"🔒 <b>Free access has ended.</b>\n━━━━━━━━━━━━━━\nBuy premium to continue.",{reply_markup:{inline_keyboard:[[{text:"💎 Buy Premium",callback_data:"buy"}],[{text:"🆘 Support",url:SUPPORT_URL}]]}});
+      await send(chatId,`🔒 <b>Free ended</b>\n${LINE}\nBuy premium.`,{reply_markup:{inline_keyboard:[[{text:"💎 Premium",callback_data:"buy"}]]}});
       return res.status(200).json({ok:true});
     }
 
     await typing(chatId);
-    const loadingId=await animate(chatId,["⏳ <b>Fetching Media</b>\n▰▱▱▱▱ 20%","📥 <b>Downloading</b>\n▰▰▰▱▱ 60%"]);
+    const loadingId=await animate(chatId,["⏳ <b>Fetching</b>\n▰▱▱▱▱","📥 <b>Downloading</b>\n▰▰▰▱▱"]);
     try{
       const userSessionEnc=await dbGet("session:"+userId);
       if(userSessionEnc){
@@ -338,12 +388,14 @@ module.exports=async(req,res)=>{
         catch(e){if(e.message==="NOT_IN_CHANNEL")await fetchAndDeliver(SAVER_SESSION,chatId,link);else throw e;}
       }else await fetchAndDeliver(SAVER_SESSION,chatId,link);
     }catch(e){
-      if(e.message==="NOT_IN_CHANNEL") await send(chatId,"❌ <b>Access Required</b>\n━━━━━━━━━━━━━━\nConnect your account to continue, then send link again.",{reply_markup:{inline_keyboard:[[{text:"🔐 Connect",callback_data:"connect"}],[{text:"🆘 Support",url:SUPPORT_URL}]]}});
-      else await send(chatId,"❌ "+e.message,{reply_markup:{inline_keyboard:[[{text:"🆘 Support",url:SUPPORT_URL}]]}});
+      await adminError("download user "+userId,e);
+      if(e.message==="NOT_IN_CHANNEL") await send(chatId,`❌ <b>Access Required</b>\n${LINE}\nConnect account,\nthen send link again.`,{reply_markup:{inline_keyboard:[[{text:"🔐 Connect",callback_data:"connect"}],[{text:"🆘 Support",url:SUPPORT_URL}]]}});
+      else await send(chatId,"❌ "+e.message);
     }finally{if(loadingId)await tg("deleteMessage",{chat_id:chatId,message_id:loadingId});}
   }catch(e){
     console.error(e);
-    try{const chatId=req.body?.message?.chat?.id;if(chatId)await send(chatId,"❌ System busy. Try again in 1 minute.",{reply_markup:{inline_keyboard:[[{text:"🆘 Support",url:SUPPORT_URL}]]}});}catch(_){}
+    await adminError("main",e);
+    try{const chatId=req.body?.message?.chat?.id;if(chatId&&chatId!==ADMIN_ID)await send(chatId,"❌ System busy.\nTry again in 1 minute.");}catch(_){}
   }
   return res.status(200).json({ok:true});
 };
