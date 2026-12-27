@@ -2,6 +2,7 @@
   "name": "savenest-bot",
   "version": "1.0.0",
   "dependencies": {
-    "telegram": "^2.26.22"
+    "telegram": "^2.26.22",
+    "big-integer": "^1.6.52"
   }
-}
+} 
