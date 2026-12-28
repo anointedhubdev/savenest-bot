@@ -15,6 +15,12 @@ const ACCOUNT_NAME = "ANOINTED IFECHIDERE ACHILEFU";
 const ACCOUNT_NUMBER = "6495685019";
 const MASKED_NUMBER = "649****019";
 const LINE = "━━━━━━━━━━━━━━━━";
+const MAX_SIZE = 49 * 1024 * 1024;
+
+// In-memory caches for Vercel warm invocations
+let cachedDbEntity = null;
+let cachedSaverClient = null;
+const dbCache = new Map();
 
 const KEY = crypto.createHash("sha256").update(process.env.ENCRYPTION_KEY || "change-me").digest();
 function encrypt(t) {
@@ -130,51 +136,56 @@ ${LINE}
 Tap I Agree to continue.`;
 
 async function openClient(session) {
-  const c = new TelegramClient(new StringSession(session), API_ID, API_HASH, { connectionRetries: 3 });
+  const c = new TelegramClient(new StringSession(session), API_ID, API_HASH, {
+    connectionRetries: 2,
+    useWSS: false,
+    autoReconnect: false,
+    maxConcurrentRequests: 10
+  });
   await c.connect();
   return c;
 }
 
+async function getSaverClient() {
+  if (cachedSaverClient && cachedSaverClient.connected) return cachedSaverClient;
+  cachedSaverClient = await openClient(SAVER_SESSION);
+  return cachedSaverClient;
+}
+
 async function getDbEntity(client) {
+  if (cachedDbEntity) return cachedDbEntity;
   const dialogs = await client.getDialogs({ limit: 100 });
   const found = dialogs.find(d =>
     String(d.id) === "-100" + DB_CHANNEL_ID || String(d.entity?.id) === DB_CHANNEL_ID
   );
   if (!found) throw new Error("DB channel not found. DB_CHANNEL_ID=" + DB_CHANNEL_ID);
-  return found.entity;
-}
-
-// Reusable client helper so we don't reconnect per DB call
-async function withDbClient(fn) {
-  const client = await openClient(SAVER_SESSION);
-  try {
-    return await fn(client);
-  } finally {
-    try { await client.disconnect(); } catch (e) {}
-  }
+  cachedDbEntity = found.entity;
+  return cachedDbEntity;
 }
 
 async function dbGet(key) {
-  return withDbClient(async (client) => {
-    const entity = await getDbEntity(client);
-    const msgs = await client.getMessages(entity, { search: "KEY:" + key, limit: 10 });
-    const sorted = [...msgs].sort((a, b) => b.id - a.id);
-    for (const m of sorted) {
-      if (m?.message?.startsWith("KEY:" + key + "\n")) {
-        const val = m.message.slice(("KEY:" + key + "\n").length);
-        return val === "DELETED" ? null : val;
-      }
+  if (dbCache.has(key)) return dbCache.get(key);
+  const client = await getSaverClient();
+  const entity = await getDbEntity(client);
+  const msgs = await client.getMessages(entity, { search: "KEY:" + key, limit: 10 });
+  const sorted = [...msgs].sort((a, b) => b.id - a.id);
+  for (const m of sorted) {
+    if (m?.message?.startsWith("KEY:" + key + "\n")) {
+      const val = m.message.slice(("KEY:" + key + "\n").length);
+      const result = val === "DELETED" ? null : val;
+      dbCache.set(key, result);
+      return result;
     }
-    return null;
-  });
+  }
+  return null;
 }
 
 async function dbSet(key, value) {
-  return withDbClient(async (client) => {
-    const entity = await getDbEntity(client);
-    await client.sendMessage(entity, { message: "KEY:" + key + "\n" + value });
-    return true;
-  });
+  dbCache.delete(key);
+  const client = await getSaverClient();
+  const entity = await getDbEntity(client);
+  await client.sendMessage(entity, { message: "KEY:" + key + "\n" + value });
+  return true;
 }
 
 const dbDel = (key) => dbSet(key, "DELETED");
@@ -186,7 +197,6 @@ async function isPremium(userId) {
 }
 const freeDaysLeft = () => Math.max(0, Math.ceil((FREE_UNTIL - Date.now()) / 86400000));
 
-// Supports multiple links in one message
 function parseLinks(text) {
   const links = [];
   const regex = /t\.me\/(?:c\/(\d+)|([A-Za-z0-9_]{4,}))\/(\d+)/g;
@@ -216,15 +226,37 @@ async function sendFile(chatId, buffer, filename, caption, kind) {
   if (!j.ok) throw new Error("Could not send file. It may be too big.");
 }
 
+function getMediaSize(msg) {
+  if (msg.document?.size) return Number(msg.document.size);
+  if (msg.video?.size) return Number(msg.video.size);
+  if (msg.audio?.size) return Number(msg.audio.size);
+  if (msg.voice?.size) return Number(msg.voice.size);
+  if (msg.photo?.sizes?.length) {
+    const largest = msg.photo.sizes[msg.photo.sizes.length - 1];
+    if (largest?.size) return Number(largest.size);
+  }
+  return 0;
+}
+
 async function deliver(client, chatId, msg) {
   const caption = msg.message || "";
   if (!msg.media) {
     if (caption) await send(chatId, caption.replace(/</g, "&lt;"));
     return;
   }
+
+  const preSize = getMediaSize(msg);
+  if (preSize > MAX_SIZE) {
+    const mb = (preSize / (1024 * 1024)).toFixed(1);
+    throw new Error(`File is ${mb}MB — exceeds 49MB limit.`);
+  }
+
   const buffer = await client.downloadMedia(msg, {});
   if (!buffer?.length) throw new Error("Could not download this media.");
-  if (buffer.length > 49 * 1024 * 1024) throw new Error("File bigger than 49MB.");
+  if (buffer.length > MAX_SIZE) {
+    const mb = (buffer.length / (1024 * 1024)).toFixed(1);
+    throw new Error(`File is ${mb}MB — exceeds 49MB limit.`);
+  }
 
   let kind = "document", filename = "file";
   if (msg.photo) { kind = "photo"; filename = "photo.jpg"; }
@@ -241,7 +273,6 @@ async function deliver(client, chatId, msg) {
   await sendFile(chatId, buffer, filename, caption, kind);
 }
 
-// Fast: uses already-open client
 async function fetchAndDeliverWithClient(client, chatId, link) {
   let entity;
   if (link.type === "public") {
@@ -266,8 +297,23 @@ async function fetchAndDeliverWithClient(client, chatId, link) {
     const album = around
       .filter(m => m?.groupedId && String(m.groupedId) === String(target.groupedId))
       .sort((a, b) => a.id - b.id);
-    for (const item of album) await deliver(client, chatId, item);
-  } else await deliver(client, chatId, target);
+
+    let skipped = 0;
+    for (const item of album) {
+      try {
+        await deliver(client, chatId, item);
+      } catch (e) {
+        if (String(e.message).includes("exceeds 49MB")) {
+          skipped++;
+          continue;
+        }
+        throw e;
+      }
+    }
+    if (skipped > 0) await send(chatId, `⚠️ Skipped ${skipped} file(s) over 49MB.`);
+  } else {
+    await deliver(client, chatId, target);
+  }
 }
 
 function dashboardText() {
@@ -374,7 +420,7 @@ module.exports = async (req, res) => {
     if (text === "/testdb" && userId === ADMIN_ID) {
       let out = `🛠 <b>System Test</b>\n${LINE}\nBOT_TOKEN: ${BOT_TOKEN ? "✅" : "❌"}\nAPI_ID: ${API_ID ? "✅" : "❌"}\nSESSION: ${SAVER_SESSION ? "✅" : "❌"}\nDB_ID: ${DB_CHANNEL_ID || "❌"}\n`;
       try {
-        const client = await openClient(SAVER_SESSION);
+        const client = await getSaverClient();
         out += `Saver Login: ✅\n`;
         const me = await client.getMe();
         out += `Saver: @${me.username || me.id}\n`;
@@ -382,7 +428,6 @@ module.exports = async (req, res) => {
         out += `DB Channel: ✅\n`;
         await client.sendMessage(entity, { message: "KEY:test:" + Date.now() + "\nok" });
         out += `DB Write: ✅\n`;
-        await client.disconnect();
       } catch (e) {
         out += `❌ ${String(e.message).slice(0, 300)}\n`;
       }
@@ -488,44 +533,47 @@ module.exports = async (req, res) => {
 
     try {
       const userSessionEnc = await dbGet("session:" + userId);
-      const sessionToUse = userSessionEnc ? decrypt(userSessionEnc) : SAVER_SESSION;
+      let client;
+      if (userSessionEnc) {
+        client = await openClient(decrypt(userSessionEnc));
+      } else {
+        client = await getSaverClient();
+      }
 
-      // Open ONE client for the whole batch (fast!)
-      const client = await openClient(sessionToUse);
       try {
         for (const link of links) {
           try {
             await fetchAndDeliverWithClient(client, chatId, link);
           } catch (e) {
             if (e.message === "NOT_IN_CHANNEL") {
-              // Try fallback saver only if user wasn't the one
-              if (sessionToUse !== SAVER_SESSION) {
-                try {
-                  const fallback = await openClient(SAVER_SESSION);
-                  await fetchAndDeliverWithClient(fallback, chatId, link);
-                  await fallback.disconnect();
-                } catch (_) {
-                  await send(chatId, `❌ <b>Access Required</b>\n${LINE}\nConnect your account,\nthen send the link again.`, {
-                    reply_markup: { inline_keyboard: [[{ text: "🔐 Connect My Account", callback_data: "connect" }],[{ text: "🆘 Contact Support", url: SUPPORT_URL }]] }
-                  });
-                }
+              if (userSessionEnc) {
+                const fallback = await getSaverClient();
+                await fetchAndDeliverWithClient(fallback, chatId, link);
               } else {
-                await send(chatId, `❌ <b>Access Required</b>\n${LINE}\nConnect your account,\nthen send the link again.`, {
-                  reply_markup: { inline_keyboard: [[{ text: "🔐 Connect My Account", callback_data: "connect" }],[{ text: "🆘 Contact Support", url: SUPPORT_URL }]] }
-                });
+                throw e;
               }
             } else {
-              await adminError("download user " + userId, e);
-              await send(chatId, "❌ " + e.message);
+              throw e;
             }
           }
         }
       } finally {
-        try { await client.disconnect(); } catch (e) {}
+        if (userSessionEnc) { try { await client.disconnect(); } catch (e) {} }
       }
     } catch (e) {
-      await adminError("batch " + userId, e);
-      await send(chatId, "❌ System busy. Try again in 1 minute.");
+      if (e.message === "NOT_IN_CHANNEL") {
+        await send(chatId, `❌ <b>Access Required</b>\n${LINE}\nConnect your account,\nthen send the link again.`, {
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: "🔐 Connect My Account", callback_data: "connect" }],
+              [{ text: "🆘 Contact Support", url: SUPPORT_URL }]
+            ]
+          }
+        });
+      } else {
+        await adminError("download user " + userId, e);
+        await send(chatId, "❌ " + e.message);
+      }
     } finally {
       if (loadingId) await tg("deleteMessage", { chat_id: chatId, message_id: loadingId });
     }
