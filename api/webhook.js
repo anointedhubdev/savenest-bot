@@ -21,12 +21,12 @@ function encrypt(t){const iv=crypto.randomBytes(12);const c=crypto.createCipheri
 function decrypt(d){const [iv,tag,enc]=d.split(":").map(x=>Buffer.from(x,"base64"));const dc=crypto.createDecipheriv("aes-256-gcm",KEY,iv);dc.setAuthTag(tag);return Buffer.concat([dc.update(enc),dc.final()]).toString("utf8");}
 
 async function tg(method, body){
-  const r=await fetch(`https://api.telegram.org/bot\( {BOT_TOKEN}/ \){method}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const r=await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   return r.json();
 }
 const send=(chat_id,text,extra={})=>tg("sendMessage",{chat_id,text,parse_mode:"HTML",...extra});
 async function adminError(where,e){
-  try{await send(ADMIN_ID,`⚠️ <b>SaveNest Error</b>\n${LINE}\nWhere: \( {where}\n \){String(e.message||e).slice(0,800)}`);}catch(_){}
+  try{await send(ADMIN_ID,`⚠️ <b>SaveNest Error</b>\n${LINE}\nWhere: ${where}\n${String(e.message||e).slice(0,800)}`);}catch(_){}
 }
 async function animate(chatId, frames){
   const first=await send(chatId,frames[frames.length-1]);
@@ -121,6 +121,20 @@ async function dbGet(key){
   const client=await openClient(SAVER_SESSION);
   try{
     const entity=await getDbEntity(client);
+    const msgs=await client.getMessages(entity,{search:"KEY:"+key,limit:5});
+    for(const m of msgs){
+      if(m?.message?.startsWith("KEY:"+key+"\n")){
+        const val=m.message.slice(("KEY:"+key+"\n").length);
+        return val==="DELETED"?null:val;
+      }
+    }
+    return null;
+  }finally{try{await client.disconnect();}catch(e){}}
+}
+async function dbGet(key){
+  const client=await openClient(SAVER_SESSION);
+  try{
+    const entity=await getDbEntity(client);
     const msgs=await client.getMessages(entity,{search:"KEY:"+key,limit:20});
     const sorted=[...msgs].sort((a,b)=>b.id-a.id);
     for(const m of sorted){
@@ -130,13 +144,6 @@ async function dbGet(key){
       }
     }
     return null;
-  }finally{try{await client.disconnect();}catch(e){}}
-}
-async function dbSet(key,value){
-  const client=await openClient(SAVER_SESSION);
-  try{
-    const entity=await getDbEntity(client);
-    await client.sendMessage(entity,{message:"KEY:"+key+"\n"+value});
   }finally{try{await client.disconnect();}catch(e){}}
 }
 const dbDel=(key)=>dbSet(key,"DELETED");
@@ -163,7 +170,7 @@ async function sendFile(chatId,buffer,filename,caption,kind){
   form.append("chat_id",String(chatId));
   if(caption) form.append("caption",caption.slice(0,1024));
   form.append(field,new Blob([buffer]),filename);
-  const r=await fetch(`https://api.telegram.org/bot\( {BOT_TOKEN}/ \){method}`,{method:"POST",body:form});
+  const r=await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`,{method:"POST",body:form});
   const j=await r.json(); if(!j.ok) throw new Error("Could not send file. It may be too big.");
 }
 async function deliver(client,chatId,msg){
@@ -224,7 +231,7 @@ ${LINE}`;
 }
 function premiumPage(status){
   return {
-    text:`💎 <b>𝗦𝗮𝘃𝗲𝗡𝗲𝘀𝘁 Premium</b>\n\( {LINE}\nYour Plan: <b> \){status}</b>\n\n₦1,000 / 1 Week Access\n₦2,000 / 1 Month Access\n\nBank: <b>\( {BANK}</b>\nAccount Name: <b> \){ACCOUNT_NAME}</b>\nAccount Number: <b>\( {MASKED_NUMBER}</b>\n \){LINE}\nConfirm account name before transfer.`,
+    text:`💎 <b>𝗦𝗮𝘃𝗲𝗡𝗲𝘀𝘁 Premium</b>\n${LINE}\nYour Plan: <b>${status}</b>\n\n₦1,000 / 1 Week Access\n₦2,000 / 1 Month Access\n\nBank: <b>${BANK}</b>\nAccount Name: <b>${ACCOUNT_NAME}</b>\nAccount Number: <b>${MASKED_NUMBER}</b>\n${LINE}\nConfirm account name before transfer.`,
     extra:{reply_markup:{inline_keyboard:[
       [{text:"📋 Copy Account Number",copy_text:{text:ACCOUNT_NUMBER}}],
       [{text:"📋 Copy Account Name",copy_text:{text:ACCOUNT_NAME}}],
@@ -246,9 +253,9 @@ module.exports=async(req,res)=>{
         const[,uid,days]=data.split(":");
         await dbSet("premium:"+uid,String(Date.now()+Number(days)*86400000));
         await send(chatId,`✅ Approved ${uid} for ${days} days`);
-        await send(Number(uid),`🎉 <b>Premium Activated</b>\n\( {LINE}\n \){days} days unlimited access.\nPaste a post link to continue.`);
+        await send(Number(uid),`🎉 <b>Premium Activated</b>\n${LINE}\n${days} days unlimited access.\nPaste a post link to continue.`);
       }
-      else if(data==="help") await send(chatId,`📥 <b>Save Media Guide</b>\n\( {LINE}\n1. Open Telegram post\n2. Tap post and copy link\n3. Paste the link here\n\nSystem detects media automatically.\n \){LINE}`,backKeyboard);
+      else if(data==="help") await send(chatId,`📥 <b>Save Media Guide</b>\n${LINE}\n1. Open Telegram post\n2. Tap post and copy link\n3. Paste the link here\n\nSystem detects media automatically.\n${LINE}`,backKeyboard);
       else if(data==="terms") await send(chatId,TERMS,termsKeyboard);
       else if(data==="agree"){
         await dbSet("agree:"+userId,"yes");
@@ -262,7 +269,7 @@ module.exports=async(req,res)=>{
       }
       else if(data.startsWith("paid:")){
         const days=data.split(":")[1];
-        await send(ADMIN_ID,`💰 <b>Payment Claim</b>\n\( {LINE}\n \){q.from.first_name||""} @\( {q.from.username||"none"}\nUser ID: <code> \){userId}</code>\nPlan: \( {days} days access\n\nCheck OPay before approving.`,{reply_markup:{inline_keyboard:[[{text:"✅ Approve Payment",callback_data:`approve: \){userId}:${days}`}]]}});
+        await send(ADMIN_ID,`💰 <b>Payment Claim</b>\n${LINE}\n${q.from.first_name||""} @${q.from.username||"none"}\nUser ID: <code>${userId}</code>\nPlan: ${days} days access\n\nCheck OPay before approving.`,{reply_markup:{inline_keyboard:[[{text:"✅ Approve Payment",callback_data:`approve:${userId}:${days}`}]]}});
         await send(chatId,"✅ Sent for confirmation.\nYou will get a message once approved.");
       }
       else if(data==="connect"){
@@ -314,7 +321,7 @@ module.exports=async(req,res)=>{
       return res.status(200).json({ok:true});
     }
     if(text==="/terms"){await send(chatId,TERMS,termsKeyboard);return res.status(200).json({ok:true});}
-    if(text==="/help"){await send(chatId,`📥 <b>Save Media Guide</b>\n\( {LINE}\nCopy Telegram post link\nand paste it here.\n \){LINE}`,backKeyboard);return res.status(200).json({ok:true});}
+    if(text==="/help"){await send(chatId,`📥 <b>Save Media Guide</b>\n${LINE}\nCopy Telegram post link\nand paste it here.\n${LINE}`,backKeyboard);return res.status(200).json({ok:true});}
     if(text==="/disconnect"){await dbDel("session:"+userId);await send(chatId,"🚪 Account disconnected.");return res.status(200).json({ok:true});}
     if(text==="/connect"){
       const agreed=await dbGet("agree:"+userId);
