@@ -11,12 +11,14 @@ const DB_CHANNEL_ID = String(process.env.DB_CHANNEL_ID || "").replace("-100", ""
 const FREE_UNTIL = new Date(process.env.FREE_UNTIL || "2027-01-03T23:59:59Z").getTime();
 const SUPPORT_URL = "https://t.me/anointedhubbot?start=_tgr_af17IfAxOTk0";
 
+// FORCE JOIN CHANNELS
 const FORCE_CHANNELS = [
   { name: "Anointed Hub Bots", username: "anointedhubbots", url: "https://t.me/anointedhubbots" },
   { name: "Home of Social Backup", username: "homeofsocialbackup", url: "https://t.me/homeofsocialbackup" },
   { name: "Home of Social Exclusive Tools", username: "Homeofsocialexclusivetools", url: "https://t.me/Homeofsocialexclusivetools" },
 ];
 
+// OPAY DETAILS
 const BANK = "OPay";
 const ACCOUNT_NAME = "ANOINTED IFECHIDERE ACHILEFU";
 const ACCOUNT_NUMBER = "6495685019";
@@ -426,9 +428,9 @@ module.exports = async (req, res) => {
       else if (data === "terms") await edit(chatId, messageId, TERMS, termsKeyboard);
       else if (data === "agree") {
         await dbSet("agree:" + userId, "yes");
-        await edit(chatId, messageId, `✅ <b>Terms Accepted</b>\n${LINE}\nYou can now connect your account.`, {
-          reply_markup: { inline_keyboard: [[{ text: "🔐 Connect My Account", callback_data: "connect" }]] }
-        });
+        // Go straight to phone number prompt in same message
+        await dbSet("login:" + userId, JSON.stringify({ step: "phone", t: Date.now() }));
+        await edit(chatId, messageId, `✅ <b>Terms Accepted</b>\n▰▰▱▱▱\n${LINE}\nSend your phone number:\n<code>+2348012345678</code>`);
       }
       else if (data === "disagree") await edit(chatId, messageId, "❌ Agree to terms first to connect.", backKeyboard);
       else if (data === "premium" || data === "buy") {
@@ -535,7 +537,7 @@ module.exports = async (req, res) => {
       return res.status(200).json({ ok: true });
     }
 
-    // FIXED LOGIN HANDLER - checks login state first before regex
+    // LOGIN HANDLER (checks DB state first so OTP is never confused with phone)
     const loginRaw = await dbGet("login:" + userId);
     if (loginRaw && !hasLink) {
       const login = JSON.parse(loginRaw);
@@ -545,13 +547,14 @@ module.exports = async (req, res) => {
         return res.status(200).json({ ok: true });
       }
       if (login.step === "phone") {
-        if (!text.startsWith("+") || text.replace(/\D/g, "").length < 10) {
+        const cleanPhone = text.replace(/\s+/g, "");
+        if (!cleanPhone.startsWith("+") || cleanPhone.replace(/\D/g, "").length < 10) {
           await send(chatId, "❌ Send full phone number like:\n<code>+2348012345678</code>");
           return res.status(200).json({ ok: true });
         }
         const client = await openClient("");
-        const result = await client.sendCode({ apiId: API_ID, apiHash: API_HASH }, text.replace(/\s+/g, ""));
-        await dbSet("login:" + userId, JSON.stringify({ step: "otp", phone: text.replace(/\s+/g, ""), phoneCodeHash: result.phoneCodeHash, tempSession: client.session.save(), t: Date.now() }));
+        const result = await client.sendCode({ apiId: API_ID, apiHash: API_HASH }, cleanPhone);
+        await dbSet("login:" + userId, JSON.stringify({ step: "otp", phone: cleanPhone, phoneCodeHash: result.phoneCodeHash, tempSession: client.session.save(), t: Date.now() }));
         await client.disconnect();
         await send(chatId, "📩 <b>OTP Code Sent</b>\n▰▰▰▰▱\n\nCheck your Telegram app.\nSend the code here now:");
         return res.status(200).json({ ok: true });
@@ -617,26 +620,25 @@ module.exports = async (req, res) => {
       const userSessionEnc = await dbGet("session:" + userId);
       const hasPrivateLink = links.some(l => l.type === "private");
 
-      // If private link and user has no session -> ask to connect
       if (hasPrivateLink && !userSessionEnc) {
         await tg("deleteMessage", { chat_id: chatId, message_id: loadingId });
-        await send(chatId, `🔒 <b>Private Channel Link</b>\n${LINE}\nThis link is from a private channel.\nConnect your Telegram account that\nis already inside that channel to download.`, {
-          reply_markup: {
-            inline_keyboard: [
-              [{ text: "🔐 Connect My Account", callback_data: "connect" }],
-              [{ text: "🆘 Contact Support", url: SUPPORT_URL }]
-            ]
-          }
-        });
+        // Save pending link so after login it can auto-download
+        await dbSet("pending:" + userId, JSON.stringify(links));
+        const agreed = await dbGet("agree:" + userId);
+        if (!agreed) {
+          await send(chatId, `🔒 <b>Private Channel Link</b>\n${LINE}\nTo download this private post,\nyou must agree to terms and\nconnect your account.`, termsKeyboard);
+        } else {
+          await dbSet("login:" + userId, JSON.stringify({ step: "phone", t: Date.now() }));
+          await send(chatId, `🔒 <b>Private Channel Link</b>\n▰▰▱▱▱\n${LINE}\nSend your phone number:\n<code>+2348012345678</code>`, {
+            reply_markup: { inline_keyboard: [[{ text: "🔐 Connect My Account", callback_data: "connect" }]] }
+          });
+        }
         return res.status(200).json({ ok: true });
       }
 
       let client;
-      if (userSessionEnc) {
-        client = await openClient(decrypt(userSessionEnc));
-      } else {
-        client = await getSaverClient();
-      }
+      if (userSessionEnc) client = await openClient(decrypt(userSessionEnc));
+      else client = await getSaverClient();
 
       try {
         for (const link of links) {
