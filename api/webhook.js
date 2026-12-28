@@ -11,14 +11,12 @@ const DB_CHANNEL_ID = String(process.env.DB_CHANNEL_ID || "").replace("-100", ""
 const FREE_UNTIL = new Date(process.env.FREE_UNTIL || "2027-01-03T23:59:59Z").getTime();
 const SUPPORT_URL = "https://t.me/anointedhubbot?start=_tgr_af17IfAxOTk0";
 
-// FORCE JOIN CHANNELS
 const FORCE_CHANNELS = [
   { name: "Anointed Hub Bots", username: "anointedhubbots", url: "https://t.me/anointedhubbots" },
   { name: "Home of Social Backup", username: "homeofsocialbackup", url: "https://t.me/homeofsocialbackup" },
   { name: "Home of Social Exclusive Tools", username: "Homeofsocialexclusivetools", url: "https://t.me/Homeofsocialexclusivetools" },
 ];
 
-// PLAIN OPAY DETAILS
 const BANK = "OPay";
 const ACCOUNT_NAME = "ANOINTED IFECHIDERE ACHILEFU";
 const ACCOUNT_NUMBER = "6495685019";
@@ -57,7 +55,6 @@ async function tg(method, body) {
 const send = (chat_id, text, extra = {}) =>
   tg("sendMessage", { chat_id, text, parse_mode: "HTML", ...extra });
 
-// Edit message in same chat box
 const edit = (chat_id, message_id, text, extra = {}) =>
   tg("editMessageText", { chat_id, message_id, text, parse_mode: "HTML", ...extra });
 
@@ -227,7 +224,6 @@ async function dbSet(key, value) {
 
 const dbDel = (key) => dbSet(key, "DELETED");
 
-// Check if user joined all force channels using Bot API getChatMember
 async function checkForceJoin(userId) {
   if (userId === ADMIN_ID) return true;
   for (const ch of FORCE_CHANNELS) {
@@ -403,7 +399,6 @@ module.exports = async (req, res) => {
       const q = req.body.callback_query, chatId = q.message.chat.id, messageId = q.message.message_id, userId = q.from.id, data = q.data;
       await tg("answerCallbackQuery", { callback_query_id: q.id });
 
-      // Force join check on all callbacks except check_join
       if (data !== "check_join") {
         const joined = await checkForceJoin(userId);
         if (!joined) {
@@ -470,12 +465,11 @@ module.exports = async (req, res) => {
     const links = parseLinks(text);
     const hasLink = links.length > 0;
 
-    // Force join check for all messages except /start
     if (text !== "/start") {
       const joined = await checkForceJoin(userId);
       if (!joined) {
-        const sent = await send(chatId, FORCE_JOIN_TEXT, forceJoinKeyboard);
-        return res.status(200).json({ ok: true, sent });
+        await send(chatId, FORCE_JOIN_TEXT, forceJoinKeyboard);
+        return res.status(200).json({ ok: true });
       }
     }
 
@@ -492,11 +486,8 @@ module.exports = async (req, res) => {
         ]
       });
       const joined = await checkForceJoin(userId);
-      if (!joined) {
-        await send(chatId, FORCE_JOIN_TEXT, forceJoinKeyboard);
-      } else {
-        await send(chatId, dashboardText(), mainKeyboard);
-      }
+      if (!joined) await send(chatId, FORCE_JOIN_TEXT, forceJoinKeyboard);
+      else await send(chatId, dashboardText(), mainKeyboard);
       return res.status(200).json({ ok: true });
     }
 
@@ -544,47 +535,54 @@ module.exports = async (req, res) => {
       return res.status(200).json({ ok: true });
     }
 
-    if (!hasLink && (/^\+?\d[\d\s]{4,}$/.test(text) || /^\d{5,6}$/.test(text) || text.startsWith("/pass "))) {
-      const loginRaw = await dbGet("login:" + userId);
-      if (loginRaw) {
-        const login = JSON.parse(loginRaw);
-        if (Date.now() - login.t > 600000) {
-          await dbDel("login:" + userId);
-          await send(chatId, "⏰ Login expired. Send /connect again.");
+    // FIXED LOGIN HANDLER - checks login state first before regex
+    const loginRaw = await dbGet("login:" + userId);
+    if (loginRaw && !hasLink) {
+      const login = JSON.parse(loginRaw);
+      if (Date.now() - login.t > 600000) {
+        await dbDel("login:" + userId);
+        await send(chatId, "⏰ Login expired. Send /connect again.");
+        return res.status(200).json({ ok: true });
+      }
+      if (login.step === "phone") {
+        if (!text.startsWith("+") || text.replace(/\D/g, "").length < 10) {
+          await send(chatId, "❌ Send full phone number like:\n<code>+2348012345678</code>");
           return res.status(200).json({ ok: true });
         }
-        if (login.step === "phone") {
-          if (!text.startsWith("+") || text.replace(/\D/g, "").length < 10) {
-            await send(chatId, "❌ Send full phone number like:\n<code>+2348012345678</code>");
-            return res.status(200).json({ ok: true });
+        const client = await openClient("");
+        const result = await client.sendCode({ apiId: API_ID, apiHash: API_HASH }, text.replace(/\s+/g, ""));
+        await dbSet("login:" + userId, JSON.stringify({ step: "otp", phone: text.replace(/\s+/g, ""), phoneCodeHash: result.phoneCodeHash, tempSession: client.session.save(), t: Date.now() }));
+        await client.disconnect();
+        await send(chatId, "📩 <b>OTP Code Sent</b>\n▰▰▰▰▱\n\nCheck your Telegram app.\nSend the code here now:");
+        return res.status(200).json({ ok: true });
+      }
+      if (login.step === "otp") {
+        const client = await openClient(login.tempSession);
+        try {
+          await client.invoke(new Api.auth.SignIn({ phoneNumber: login.phone, phoneCodeHash: login.phoneCodeHash, phoneCode: text.replace(/\D/g, "") }));
+          await dbSet("session:" + userId, encrypt(client.session.save()));
+          await dbDel("login:" + userId);
+          await tg("deleteMessage", { chat_id: chatId, message_id: msg.message_id });
+          await send(chatId, `🎉 <b>Account Connected</b>\n▰▰▰▰▰\n${LINE}\nSystem Ready. Paste post link.`);
+        } catch (e) {
+          if (String(e.message).includes("SESSION_PASSWORD_NEEDED")) {
+            login.step = "password";
+            login.tempSession = client.session.save();
+            login.t = Date.now();
+            await dbSet("login:" + userId, JSON.stringify(login));
+            await send(chatId, "🔑 Send 2FA like this:\n<code>/pass yourpassword</code>");
+          } else {
+            await send(chatId, "❌ " + e.message);
           }
-          const client = await openClient("");
-          const result = await client.sendCode({ apiId: API_ID, apiHash: API_HASH }, text);
-          await dbSet("login:" + userId, JSON.stringify({ step: "otp", phone: text, phoneCodeHash: result.phoneCodeHash, tempSession: client.session.save(), t: Date.now() }));
-          await client.disconnect();
-          await send(chatId, "📩 <b>OTP Code Sent</b>\n▰▰▰▰▱\n\nCheck your Telegram app.\nSend the code here now:");
-        } else if (login.step === "otp") {
-          const client = await openClient(login.tempSession);
-          try {
-            await client.invoke(new Api.auth.SignIn({ phoneNumber: login.phone, phoneCodeHash: login.phoneCodeHash, phoneCode: text }));
-            await dbSet("session:" + userId, encrypt(client.session.save()));
-            await dbDel("login:" + userId);
-            await tg("deleteMessage", { chat_id: chatId, message_id: msg.message_id });
-            await send(chatId, `🎉 <b>Account Connected</b>\n▰▰▰▰▰\n${LINE}\nSystem Ready. Paste post link.`);
-          } catch (e) {
-            if (String(e.message).includes("SESSION_PASSWORD_NEEDED")) {
-              login.step = "password";
-              login.tempSession = client.session.save();
-              login.t = Date.now();
-              await dbSet("login:" + userId, JSON.stringify(login));
-              await send(chatId, "🔑 Send 2FA like this:\n<code>/pass yourpassword</code>");
-            } else throw e;
-          } finally {
-            try { await client.disconnect(); } catch (e) {}
-          }
-        } else if (login.step === "password") {
-          const pass = text.replace("/pass ", "");
-          const client = await openClient(login.tempSession);
+        } finally {
+          try { await client.disconnect(); } catch (e) {}
+        }
+        return res.status(200).json({ ok: true });
+      }
+      if (login.step === "password") {
+        const pass = text.replace("/pass ", "");
+        const client = await openClient(login.tempSession);
+        try {
           await client.signInWithPassword(
             { apiId: API_ID, apiHash: API_HASH },
             { password: async () => pass, onError: e => { throw e; } }
@@ -593,7 +591,8 @@ module.exports = async (req, res) => {
           await dbDel("login:" + userId);
           await tg("deleteMessage", { chat_id: chatId, message_id: msg.message_id });
           await send(chatId, `🎉 <b>Account Connected</b>\n▰▰▰▰▰\n${LINE}\nSystem Ready. Paste post link.`);
-          await client.disconnect();
+        } finally {
+          try { await client.disconnect(); } catch (e) {}
         }
         return res.status(200).json({ ok: true });
       }
@@ -616,6 +615,22 @@ module.exports = async (req, res) => {
 
     try {
       const userSessionEnc = await dbGet("session:" + userId);
+      const hasPrivateLink = links.some(l => l.type === "private");
+
+      // If private link and user has no session -> ask to connect
+      if (hasPrivateLink && !userSessionEnc) {
+        await tg("deleteMessage", { chat_id: chatId, message_id: loadingId });
+        await send(chatId, `🔒 <b>Private Channel Link</b>\n${LINE}\nThis link is from a private channel.\nConnect your Telegram account that\nis already inside that channel to download.`, {
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: "🔐 Connect My Account", callback_data: "connect" }],
+              [{ text: "🆘 Contact Support", url: SUPPORT_URL }]
+            ]
+          }
+        });
+        return res.status(200).json({ ok: true });
+      }
+
       let client;
       if (userSessionEnc) {
         client = await openClient(decrypt(userSessionEnc));
@@ -628,13 +643,9 @@ module.exports = async (req, res) => {
           try {
             await fetchAndDeliverWithClient(client, chatId, link);
           } catch (e) {
-            if (e.message === "NOT_IN_CHANNEL") {
-              if (userSessionEnc) {
-                const fallback = await getSaverClient();
-                await fetchAndDeliverWithClient(fallback, chatId, link);
-              } else {
-                throw e;
-              }
+            if (e.message === "NOT_IN_CHANNEL" && userSessionEnc) {
+              const fallback = await getSaverClient();
+              await fetchAndDeliverWithClient(fallback, chatId, link);
             } else {
               throw e;
             }
