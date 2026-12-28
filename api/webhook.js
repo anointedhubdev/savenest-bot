@@ -192,24 +192,28 @@ async function getDbEntity(client) {
   if (cachedDbEntity) return cachedDbEntity;
   const dialogs = await client.getDialogs({ limit: 100 });
   const found = dialogs.find(d =>
-    String(d.id) === "-100" + DB_CHANNEL_ID || String(d.entity?.id) === DB_CHANNEL_ID
+    String(d.id) === "-100" + DB_CHANNEL_ID ||
+    String(d.id).replace("-100", "") === DB_CHANNEL_ID ||
+    String(d.entity?.id) === DB_CHANNEL_ID ||
+    String(d.entity?.id).replace("-100", "") === DB_CHANNEL_ID
   );
   if (!found) throw new Error("DB channel not found. DB_CHANNEL_ID=" + DB_CHANNEL_ID);
   cachedDbEntity = found.entity;
   return cachedDbEntity;
 }
 
+// RELIABLE DB READ: reads latest 150 messages (no search index bug)
 async function dbGet(key) {
   if (dbCache.has(key)) return dbCache.get(key);
   const client = await getSaverClient();
   const entity = await getDbEntity(client);
-  const msgs = await client.getMessages(entity, { search: "KEY:" + key, limit: 10 });
+  const msgs = await client.getMessages(entity, { limit: 150 });
   const sorted = [...msgs].sort((a, b) => b.id - a.id);
   for (const m of sorted) {
     if (m?.message?.startsWith("KEY:" + key + "\n")) {
       const val = m.message.slice(("KEY:" + key + "\n").length);
       const result = val === "DELETED" ? null : val;
-      dbCache.set(key, result);
+      if (result) dbCache.set(key, result);
       return result;
     }
   }
@@ -217,7 +221,7 @@ async function dbGet(key) {
 }
 
 async function dbSet(key, value) {
-  dbCache.delete(key);
+  dbCache.set(key, value === "DELETED" ? null : value);
   const client = await getSaverClient();
   const entity = await getDbEntity(client);
   await client.sendMessage(entity, { message: "KEY:" + key + "\n" + value });
@@ -332,7 +336,10 @@ async function fetchAndDeliverWithClient(client, chatId, link) {
   } else {
     const dialogs = await client.getDialogs({ limit: 100 });
     const found = dialogs.find(d =>
-      String(d.id) === "-100" + link.channelId || String(d.entity?.id) === link.channelId
+      String(d.id) === "-100" + link.channelId ||
+      String(d.id).replace("-100", "") === link.channelId ||
+      String(d.entity?.id) === link.channelId ||
+      String(d.entity?.id).replace("-100", "") === link.channelId
     );
     if (!found) throw new Error("NOT_IN_CHANNEL");
     entity = found.entity;
@@ -364,6 +371,61 @@ async function fetchAndDeliverWithClient(client, chatId, link) {
     if (skipped > 0) await send(chatId, `⚠️ Skipped ${skipped} file(s) over 49MB.`);
   } else {
     await deliver(client, chatId, target);
+  }
+}
+
+async function downloadLinksForUser(userId, chatId, links) {
+  const loading = await send(chatId, `📥 <b>Downloading ${links.length > 1 ? links.length + " items" : "Media"}</b>\n▰▰▰▱▱`);
+  const loadingId = loading.result?.message_id;
+  try {
+    const userSessionEnc = await dbGet("session:" + userId);
+    const hasPrivateLink = links.some(l => l.type === "private");
+
+    if (hasPrivateLink && !userSessionEnc) {
+      if (loadingId) await tg("deleteMessage", { chat_id: chatId, message_id: loadingId });
+      await dbSet("pending:" + userId, JSON.stringify(links));
+      await send(chatId, `🔒 <b>Private Channel Link</b>\n${LINE}\nConnect your account to download.`, {
+        reply_markup: { inline_keyboard: [[{ text: "🔐 Connect My Account", callback_data: "connect" }]] }
+      });
+      return;
+    }
+
+    let client;
+    if (userSessionEnc) client = await openClient(decrypt(userSessionEnc));
+    else client = await getSaverClient();
+
+    try {
+      for (const link of links) {
+        try {
+          await fetchAndDeliverWithClient(client, chatId, link);
+        } catch (e) {
+          if (e.message === "NOT_IN_CHANNEL" && userSessionEnc) {
+            const fallback = await getSaverClient();
+            await fetchAndDeliverWithClient(fallback, chatId, link);
+          } else {
+            throw e;
+          }
+        }
+      }
+    } finally {
+      if (userSessionEnc) { try { await client.disconnect(); } catch (e) {} }
+    }
+  } catch (e) {
+    if (e.message === "NOT_IN_CHANNEL") {
+      await send(chatId, `❌ <b>Access Required</b>\n${LINE}\nConnect your account,\nthen send the link again.`, {
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: "🔐 Connect My Account", callback_data: "connect" }],
+            [{ text: "🆘 Contact Support", url: SUPPORT_URL }]
+          ]
+        }
+      });
+    } else {
+      await adminError("download user " + userId, e);
+      await send(chatId, "❌ " + e.message);
+    }
+  } finally {
+    if (loadingId) await tg("deleteMessage", { chat_id: chatId, message_id: loadingId });
   }
 }
 
@@ -411,11 +473,8 @@ module.exports = async (req, res) => {
 
       if (data === "check_join") {
         const joined = await checkForceJoin(userId);
-        if (!joined) {
-          await edit(chatId, messageId, `❌ <b>Not Joined Yet</b>\n${LINE}\nPlease join all 3 channels and tap again.`, forceJoinKeyboard);
-        } else {
-          await edit(chatId, messageId, dashboardText(), mainKeyboard);
-        }
+        if (!joined) await edit(chatId, messageId, `❌ <b>Not Joined Yet</b>\n${LINE}\nPlease join all 3 channels and tap again.`, forceJoinKeyboard);
+        else await edit(chatId, messageId, dashboardText(), mainKeyboard);
       }
       else if (data === "back") await edit(chatId, messageId, dashboardText(), mainKeyboard);
       else if (data.startsWith("approve:") && userId === ADMIN_ID) {
@@ -428,7 +487,6 @@ module.exports = async (req, res) => {
       else if (data === "terms") await edit(chatId, messageId, TERMS, termsKeyboard);
       else if (data === "agree") {
         await dbSet("agree:" + userId, "yes");
-        // Go straight to phone number prompt in same message
         await dbSet("login:" + userId, JSON.stringify({ step: "phone", t: Date.now() }));
         await edit(chatId, messageId, `✅ <b>Terms Accepted</b>\n▰▰▱▱▱\n${LINE}\nSend your phone number:\n<code>+2348012345678</code>`);
       }
@@ -537,7 +595,7 @@ module.exports = async (req, res) => {
       return res.status(200).json({ ok: true });
     }
 
-    // LOGIN HANDLER (checks DB state first so OTP is never confused with phone)
+    // LOGIN FLOW (state loaded reliably from DB channel)
     const loginRaw = await dbGet("login:" + userId);
     if (loginRaw && !hasLink) {
       const login = JSON.parse(loginRaw);
@@ -567,6 +625,15 @@ module.exports = async (req, res) => {
           await dbDel("login:" + userId);
           await tg("deleteMessage", { chat_id: chatId, message_id: msg.message_id });
           await send(chatId, `🎉 <b>Account Connected</b>\n▰▰▰▰▰\n${LINE}\nSystem Ready. Paste post link.`);
+          await client.disconnect();
+
+          // Auto-download pending private link after login
+          const pendingRaw = await dbGet("pending:" + userId);
+          if (pendingRaw) {
+            await dbDel("pending:" + userId);
+            const pendingLinks = JSON.parse(pendingRaw);
+            await downloadLinksForUser(userId, chatId, pendingLinks);
+          }
         } catch (e) {
           if (String(e.message).includes("SESSION_PASSWORD_NEEDED")) {
             login.step = "password";
@@ -577,8 +644,7 @@ module.exports = async (req, res) => {
           } else {
             await send(chatId, "❌ " + e.message);
           }
-        } finally {
-          try { await client.disconnect(); } catch (e) {}
+          try { await client.disconnect(); } catch (_) {}
         }
         return res.status(200).json({ ok: true });
       }
@@ -594,8 +660,17 @@ module.exports = async (req, res) => {
           await dbDel("login:" + userId);
           await tg("deleteMessage", { chat_id: chatId, message_id: msg.message_id });
           await send(chatId, `🎉 <b>Account Connected</b>\n▰▰▰▰▰\n${LINE}\nSystem Ready. Paste post link.`);
-        } finally {
-          try { await client.disconnect(); } catch (e) {}
+          await client.disconnect();
+
+          const pendingRaw = await dbGet("pending:" + userId);
+          if (pendingRaw) {
+            await dbDel("pending:" + userId);
+            const pendingLinks = JSON.parse(pendingRaw);
+            await downloadLinksForUser(userId, chatId, pendingLinks);
+          }
+        } catch (e) {
+          await send(chatId, "❌ " + e.message);
+          try { await client.disconnect(); } catch (_) {}
         }
         return res.status(200).json({ ok: true });
       }
@@ -613,66 +688,7 @@ module.exports = async (req, res) => {
       return res.status(200).json({ ok: true });
     }
 
-    const loading = await send(chatId, `📥 <b>Downloading ${links.length > 1 ? links.length + " items" : "Media"}</b>\n▰▰▰▱▱`);
-    const loadingId = loading.result?.message_id;
-
-    try {
-      const userSessionEnc = await dbGet("session:" + userId);
-      const hasPrivateLink = links.some(l => l.type === "private");
-
-      if (hasPrivateLink && !userSessionEnc) {
-        await tg("deleteMessage", { chat_id: chatId, message_id: loadingId });
-        // Save pending link so after login it can auto-download
-        await dbSet("pending:" + userId, JSON.stringify(links));
-        const agreed = await dbGet("agree:" + userId);
-        if (!agreed) {
-          await send(chatId, `🔒 <b>Private Channel Link</b>\n${LINE}\nTo download this private post,\nyou must agree to terms and\nconnect your account.`, termsKeyboard);
-        } else {
-          await dbSet("login:" + userId, JSON.stringify({ step: "phone", t: Date.now() }));
-          await send(chatId, `🔒 <b>Private Channel Link</b>\n▰▰▱▱▱\n${LINE}\nSend your phone number:\n<code>+2348012345678</code>`, {
-            reply_markup: { inline_keyboard: [[{ text: "🔐 Connect My Account", callback_data: "connect" }]] }
-          });
-        }
-        return res.status(200).json({ ok: true });
-      }
-
-      let client;
-      if (userSessionEnc) client = await openClient(decrypt(userSessionEnc));
-      else client = await getSaverClient();
-
-      try {
-        for (const link of links) {
-          try {
-            await fetchAndDeliverWithClient(client, chatId, link);
-          } catch (e) {
-            if (e.message === "NOT_IN_CHANNEL" && userSessionEnc) {
-              const fallback = await getSaverClient();
-              await fetchAndDeliverWithClient(fallback, chatId, link);
-            } else {
-              throw e;
-            }
-          }
-        }
-      } finally {
-        if (userSessionEnc) { try { await client.disconnect(); } catch (e) {} }
-      }
-    } catch (e) {
-      if (e.message === "NOT_IN_CHANNEL") {
-        await send(chatId, `❌ <b>Access Required</b>\n${LINE}\nConnect your account,\nthen send the link again.`, {
-          reply_markup: {
-            inline_keyboard: [
-              [{ text: "🔐 Connect My Account", callback_data: "connect" }],
-              [{ text: "🆘 Contact Support", url: SUPPORT_URL }]
-            ]
-          }
-        });
-      } else {
-        await adminError("download user " + userId, e);
-        await send(chatId, "❌ " + e.message);
-      }
-    } finally {
-      if (loadingId) await tg("deleteMessage", { chat_id: chatId, message_id: loadingId });
-    }
+    await downloadLinksForUser(userId, chatId, links);
   } catch (e) {
     console.error(e);
     await adminError("main", e);
