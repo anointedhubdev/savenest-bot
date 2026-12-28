@@ -10,14 +10,24 @@ const SAVER_SESSION = process.env.SESSION_STRING;
 const DB_CHANNEL_ID = String(process.env.DB_CHANNEL_ID || "").replace("-100", "");
 const FREE_UNTIL = new Date(process.env.FREE_UNTIL || "2027-01-03T23:59:59Z").getTime();
 const SUPPORT_URL = "https://t.me/anointedhubbot?start=_tgr_af17IfAxOTk0";
-const BANK = " 【entity-OPay¦canonical_name=OPay】";
+
+// FORCE JOIN CHANNELS
+const FORCE_CHANNELS = [
+  { name: "Anointed Hub Bots", username: "anointedhubbots", url: "https://t.me/anointedhubbots" },
+  { name: "Home of Social Backup", username: "homeofsocialbackup", url: "https://t.me/homeofsocialbackup" },
+  { name: "Home of Social Exclusive Tools", username: "Homeofsocialexclusivetools", url: "https://t.me/Homeofsocialexclusivetools" },
+];
+
+// PLAIN OPAY DETAILS
+const BANK = "OPay";
 const ACCOUNT_NAME = "ANOINTED IFECHIDERE ACHILEFU";
 const ACCOUNT_NUMBER = "6495685019";
 const MASKED_NUMBER = "649****019";
+const PREMIUM_PRICE = "₦3,000";
+const PREMIUM_DAYS = 7;
 const LINE = "━━━━━━━━━━━━━━━━";
 const MAX_SIZE = 49 * 1024 * 1024;
 
-// In-memory caches for Vercel warm invocations
 let cachedDbEntity = null;
 let cachedSaverClient = null;
 const dbCache = new Map();
@@ -47,11 +57,26 @@ async function tg(method, body) {
 const send = (chat_id, text, extra = {}) =>
   tg("sendMessage", { chat_id, text, parse_mode: "HTML", ...extra });
 
+// Edit message in same chat box
+const edit = (chat_id, message_id, text, extra = {}) =>
+  tg("editMessageText", { chat_id, message_id, text, parse_mode: "HTML", ...extra });
+
 async function adminError(where, e) {
   try {
     await send(ADMIN_ID, `⚠️ <b>SaveNest Error</b>\n${LINE}\nWhere: ${where}\n${String(e.message || e).slice(0, 800)}`);
   } catch (_) {}
 }
+
+const forceJoinKeyboard = {
+  reply_markup: {
+    inline_keyboard: [
+      [{ text: "📢 Channel 1", url: FORCE_CHANNELS[0].url }],
+      [{ text: "📢 Channel 2", url: FORCE_CHANNELS[1].url }],
+      [{ text: "📢 Channel 3", url: FORCE_CHANNELS[2].url }],
+      [{ text: "✅ I Have Joined", callback_data: "check_join" }],
+    ]
+  }
+};
 
 const mainKeyboard = {
   reply_markup: {
@@ -68,6 +93,19 @@ const termsKeyboard = {
     inline_keyboard: [[{ text: "✅ I Agree", callback_data: "agree" }, { text: "❌ No", callback_data: "disagree" }]]
   }
 };
+
+const FORCE_JOIN_TEXT = `🔐 <b>Join Channels to Continue</b>
+${LINE}
+To use SaveNest, you must join
+all 3 channels below first:
+
+1. ${FORCE_CHANNELS[0].name}
+2. ${FORCE_CHANNELS[1].name}
+3. ${FORCE_CHANNELS[2].name}
+
+Join all channels, then tap
+<b>✅ I Have Joined</b>.
+${LINE}`;
 
 const TERMS = `𝗦𝗮𝘃𝗲𝗡𝗲𝘀𝘁 𝗧𝗲𝗿𝗺𝘀 𝗮𝗻𝗱 𝗣𝗼𝗹𝗶𝗰𝗶𝗲𝘀
 ${LINE}
@@ -101,8 +139,7 @@ this risk when you connect.
 
 <b>4. Free and Premium</b>
 Free access until 3 January 2027.
-Premium: ₦1,000 for 1 week.
-Premium: ₦2,000 for 1 month.
+Premium: ₦3,000 for 1 week.
 Premium is for one user only.
 Sharing premium may lead to ban.
 
@@ -189,6 +226,22 @@ async function dbSet(key, value) {
 }
 
 const dbDel = (key) => dbSet(key, "DELETED");
+
+// Check if user joined all force channels using Bot API getChatMember
+async function checkForceJoin(userId) {
+  if (userId === ADMIN_ID) return true;
+  for (const ch of FORCE_CHANNELS) {
+    try {
+      const res = await tg("getChatMember", { chat_id: "@" + ch.username, user_id: userId });
+      if (!res.ok) return false;
+      const status = res.result?.status;
+      if (!["member", "administrator", "creator"].includes(status)) return false;
+    } catch (_) {
+      return false;
+    }
+  }
+  return true;
+}
 
 async function isPremium(userId) {
   if (userId === ADMIN_ID || Date.now() < FREE_UNTIL) return true;
@@ -330,14 +383,13 @@ ${LINE}`;
 
 function premiumPage(status) {
   return {
-    text: `💎 <b>𝗦𝗮𝘃𝗲𝗡𝗲𝘀𝘁 Premium</b>\n${LINE}\nYour Plan: <b>${status}</b>\n\n₦1,000 / 1 Week Access\n₦2,000 / 1 Month Access\n\nBank: <b>${BANK}</b>\nAccount Name: <b>${ACCOUNT_NAME}</b>\nAccount Number: <b>${MASKED_NUMBER}</b>\n${LINE}\nConfirm account name before transfer.`,
+    text: `💎 <b>𝗦𝗮𝘃𝗲𝗡𝗲𝘀𝘁 Premium</b>\n${LINE}\nYour Plan: <b>${status}</b>\n\n${PREMIUM_PRICE} / 1 Week Access\n\nBank: <b>${BANK}</b>\nAccount Name: <b>${ACCOUNT_NAME}</b>\nAccount Number: <b>${MASKED_NUMBER}</b>\n${LINE}\nConfirm account name before transfer.`,
     extra: {
       reply_markup: {
         inline_keyboard: [
           [{ text: "📋 Copy Account Number", copy_text: { text: ACCOUNT_NUMBER } }],
           [{ text: "📋 Copy Account Name", copy_text: { text: ACCOUNT_NAME } }],
-          [{ text: "✅ I Paid ₦1,000 - 1 Week", callback_data: "paid:7" }],
-          [{ text: "✅ I Paid ₦2,000 - 1 Month", callback_data: "paid:30" }],
+          [{ text: `✅ I Paid ${PREMIUM_PRICE} - 1 Week`, callback_data: "paid:7" }],
         ]
       }
     }
@@ -348,49 +400,66 @@ module.exports = async (req, res) => {
   if (req.method !== "POST") return res.status(200).send("SaveNest alive");
   try {
     if (req.body?.callback_query) {
-      const q = req.body.callback_query, chatId = q.message.chat.id, userId = q.from.id, data = q.data;
+      const q = req.body.callback_query, chatId = q.message.chat.id, messageId = q.message.message_id, userId = q.from.id, data = q.data;
       await tg("answerCallbackQuery", { callback_query_id: q.id });
 
-      if (data === "back") await send(chatId, dashboardText(), mainKeyboard);
+      // Force join check on all callbacks except check_join
+      if (data !== "check_join") {
+        const joined = await checkForceJoin(userId);
+        if (!joined) {
+          await edit(chatId, messageId, FORCE_JOIN_TEXT, forceJoinKeyboard);
+          return res.status(200).json({ ok: true });
+        }
+      }
+
+      if (data === "check_join") {
+        const joined = await checkForceJoin(userId);
+        if (!joined) {
+          await edit(chatId, messageId, `❌ <b>Not Joined Yet</b>\n${LINE}\nPlease join all 3 channels and tap again.`, forceJoinKeyboard);
+        } else {
+          await edit(chatId, messageId, dashboardText(), mainKeyboard);
+        }
+      }
+      else if (data === "back") await edit(chatId, messageId, dashboardText(), mainKeyboard);
       else if (data.startsWith("approve:") && userId === ADMIN_ID) {
         const [, uid, days] = data.split(":");
         await dbSet("premium:" + uid, String(Date.now() + Number(days) * 86400000));
         await send(chatId, `✅ Approved ${uid} for ${days} days`);
         await send(Number(uid), `🎉 <b>Premium Activated</b>\n${LINE}\n${days} days unlimited access.\nPaste a post link to continue.`);
       }
-      else if (data === "help") await send(chatId, `📥 <b>Save Media Guide</b>\n${LINE}\n1. Open Telegram post\n2. Tap post and copy link\n3. Paste the link here\n\nSystem detects media automatically.\n${LINE}`, backKeyboard);
-      else if (data === "terms") await send(chatId, TERMS, termsKeyboard);
+      else if (data === "help") await edit(chatId, messageId, `📥 <b>Save Media Guide</b>\n${LINE}\n1. Open Telegram post\n2. Tap post and copy link\n3. Paste the link here\n\nSystem detects media automatically.\n${LINE}`, backKeyboard);
+      else if (data === "terms") await edit(chatId, messageId, TERMS, termsKeyboard);
       else if (data === "agree") {
         await dbSet("agree:" + userId, "yes");
-        await send(chatId, `✅ <b>Terms Accepted</b>\n${LINE}\nYou can now connect your account.`, {
+        await edit(chatId, messageId, `✅ <b>Terms Accepted</b>\n${LINE}\nYou can now connect your account.`, {
           reply_markup: { inline_keyboard: [[{ text: "🔐 Connect My Account", callback_data: "connect" }]] }
         });
       }
-      else if (data === "disagree") await send(chatId, "❌ Agree to terms first to connect.", backKeyboard);
+      else if (data === "disagree") await edit(chatId, messageId, "❌ Agree to terms first to connect.", backKeyboard);
       else if (data === "premium" || data === "buy") {
         const status = userId === ADMIN_ID ? "Admin Unlimited" : Date.now() < FREE_UNTIL ? `Free Access ${freeDaysLeft()} days` : "Premium Required";
         const page = premiumPage(status);
-        await send(chatId, page.text, page.extra);
+        await edit(chatId, messageId, page.text, page.extra);
       }
       else if (data.startsWith("paid:")) {
         const days = data.split(":")[1];
         await send(ADMIN_ID, `💰 <b>Payment Claim</b>\n${LINE}\n${q.from.first_name || ""} @${q.from.username || "none"}\nUser ID: <code>${userId}</code>\nPlan: ${days} days access\n\nCheck OPay before approving.`, {
           reply_markup: { inline_keyboard: [[{ text: "✅ Approve Payment", callback_data: `approve:${userId}:${days}` }]] }
         });
-        await send(chatId, "✅ Sent for confirmation.\nYou will get a message once approved.");
+        await edit(chatId, messageId, "✅ Sent for confirmation.\nYou will get a message once approved.");
       }
       else if (data === "connect") {
         const agreed = await dbGet("agree:" + userId);
-        if (!agreed) await send(chatId, TERMS, termsKeyboard);
+        if (!agreed) await edit(chatId, messageId, TERMS, termsKeyboard);
         else {
           await dbSet("login:" + userId, JSON.stringify({ step: "phone", t: Date.now() }));
-          await send(chatId, `🔐 <b>Secure Login System</b>\n▰▰▱▱▱\n${LINE}\nSend your phone number:\n<code>+2348012345678</code>`);
+          await edit(chatId, messageId, `🔐 <b>Secure Login System</b>\n▰▰▱▱▱\n${LINE}\nSend your phone number:\n<code>+2348012345678</code>`);
         }
       }
       else if (data === "disconnect") {
         await dbDel("session:" + userId);
         await dbDel("login:" + userId);
-        await send(chatId, "🚪 Account disconnected.\nSession deleted successfully.");
+        await edit(chatId, messageId, "🚪 Account disconnected.\nSession deleted successfully.");
       }
       return res.status(200).json({ ok: true });
     }
@@ -400,6 +469,15 @@ module.exports = async (req, res) => {
     const chatId = msg.chat.id, userId = msg.from.id, text = (msg.text || "").trim();
     const links = parseLinks(text);
     const hasLink = links.length > 0;
+
+    // Force join check for all messages except /start
+    if (text !== "/start") {
+      const joined = await checkForceJoin(userId);
+      if (!joined) {
+        const sent = await send(chatId, FORCE_JOIN_TEXT, forceJoinKeyboard);
+        return res.status(200).json({ ok: true, sent });
+      }
+    }
 
     if (text === "/start") {
       await tg("setMyCommands", {
@@ -413,7 +491,12 @@ module.exports = async (req, res) => {
           { command: "terms", description: "Terms and policies" },
         ]
       });
-      await send(chatId, dashboardText(), mainKeyboard);
+      const joined = await checkForceJoin(userId);
+      if (!joined) {
+        await send(chatId, FORCE_JOIN_TEXT, forceJoinKeyboard);
+      } else {
+        await send(chatId, dashboardText(), mainKeyboard);
+      }
       return res.status(200).json({ ok: true });
     }
 
