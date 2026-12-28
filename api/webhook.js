@@ -46,10 +46,6 @@ async function adminError(where, e) {
     await send(ADMIN_ID, `⚠️ <b>SaveNest Error</b>\n${LINE}\nWhere: ${where}\n${String(e.message || e).slice(0, 800)}`);
   } catch (_) {}
 }
-async function animate(chatId, frames) {
-  const first = await send(chatId, frames[frames.length - 1]);
-  return first.result?.message_id;
-}
 
 const mainKeyboard = {
   reply_markup: {
@@ -415,7 +411,8 @@ module.exports = async (req, res) => {
       return res.status(200).json({ ok: true });
     }
 
-    if (!link && (/^\+?\d[\d\s]{4,}$/.test(text) || text.startsWith("/pass "))) {
+    // FIXED LOGIN FLOW HANDLER
+    if (!link && (/^\+?\d[\d\s]{4,}$/.test(text) || /^\d{5,6}$/.test(text) || text.startsWith("/pass "))) {
       const loginRaw = await dbGet("login:" + userId);
       if (loginRaw) {
         const login = JSON.parse(loginRaw);
