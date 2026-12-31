@@ -24,7 +24,6 @@ const ACCOUNT_NAME = "ANOINTED IFECHIDERE ACHILEFU";
 const ACCOUNT_NUMBER = "6495685019";
 const MASKED_NUMBER = "649****019";
 const PREMIUM_PRICE = "₦3,000";
-const PREMIUM_DAYS = 7;
 const LINE = "━━━━━━━━━━━━━━━━";
 const MAX_SIZE = 49 * 1024 * 1024;
 
@@ -66,13 +65,14 @@ async function adminError(where, e) {
   } catch (_) {}
 }
 
+// COLORED BUTTONS: style: primary (blue), success (green), danger (red)
 const forceJoinKeyboard = {
   reply_markup: {
     inline_keyboard: [
-      [{ text: "📢 Channel 1", url: FORCE_CHANNELS[0].url }],
-      [{ text: "📢 Channel 2", url: FORCE_CHANNELS[1].url }],
-      [{ text: "📢 Channel 3", url: FORCE_CHANNELS[2].url }],
-      [{ text: "✅ I Have Joined", callback_data: "check_join" }],
+      [{ text: "📢 Channel 1", url: FORCE_CHANNELS[0].url, style: "primary" }],
+      [{ text: "📢 Channel 2", url: FORCE_CHANNELS[1].url, style: "primary" }],
+      [{ text: "📢 Channel 3", url: FORCE_CHANNELS[2].url, style: "primary" }],
+      [{ text: "✅ I Have Joined", callback_data: "check_join", style: "success" }],
     ]
   }
 };
@@ -80,16 +80,31 @@ const forceJoinKeyboard = {
 const mainKeyboard = {
   reply_markup: {
     inline_keyboard: [
-      [{ text: "📥 Save Media", callback_data: "help" }, { text: "💎 Premium", callback_data: "premium" }],
-      [{ text: "🔐 Connect", callback_data: "connect" }, { text: "📜 Terms", callback_data: "terms" }],
-      [{ text: "🆘 Support", url: SUPPORT_URL }],
+      [
+        { text: "📥 Save Media", callback_data: "help", style: "primary" },
+        { text: "💎 Premium", callback_data: "premium", style: "success" }
+      ],
+      [
+        { text: "🔐 Connect", callback_data: "connect", style: "primary" },
+        { text: "📜 Terms", callback_data: "terms", style: "primary" }
+      ],
+      [{ text: "🆘 Support", url: SUPPORT_URL, style: "danger" }],
     ]
   }
 };
-const backKeyboard = { reply_markup: { inline_keyboard: [[{ text: "⬅️ Back", callback_data: "back" }]] } };
+
+const backKeyboard = {
+  reply_markup: {
+    inline_keyboard: [[{ text: "⬅️ Back", callback_data: "back", style: "primary" }]]
+  }
+};
+
 const termsKeyboard = {
   reply_markup: {
-    inline_keyboard: [[{ text: "✅ I Agree", callback_data: "agree" }, { text: "❌ No", callback_data: "disagree" }]]
+    inline_keyboard: [[
+      { text: "✅ I Agree", callback_data: "agree", style: "success" },
+      { text: "❌ No", callback_data: "disagree", style: "danger" }
+    ]]
   }
 };
 
@@ -202,7 +217,6 @@ async function getDbEntity(client) {
   return cachedDbEntity;
 }
 
-// RELIABLE DB READ: reads latest 150 messages (no search index bug)
 async function dbGet(key) {
   if (dbCache.has(key)) return dbCache.get(key);
   const client = await getSaverClient();
@@ -361,10 +375,7 @@ async function fetchAndDeliverWithClient(client, chatId, link) {
       try {
         await deliver(client, chatId, item);
       } catch (e) {
-        if (String(e.message).includes("exceeds 49MB")) {
-          skipped++;
-          continue;
-        }
+        if (String(e.message).includes("exceeds 49MB")) { skipped++; continue; }
         throw e;
       }
     }
@@ -385,7 +396,7 @@ async function downloadLinksForUser(userId, chatId, links) {
       if (loadingId) await tg("deleteMessage", { chat_id: chatId, message_id: loadingId });
       await dbSet("pending:" + userId, JSON.stringify(links));
       await send(chatId, `🔒 <b>Private Channel Link</b>\n${LINE}\nConnect your account to download.`, {
-        reply_markup: { inline_keyboard: [[{ text: "🔐 Connect My Account", callback_data: "connect" }]] }
+        reply_markup: { inline_keyboard: [[{ text: "🔐 Connect My Account", callback_data: "connect", style: "primary" }]] }
       });
       return;
     }
@@ -415,8 +426,8 @@ async function downloadLinksForUser(userId, chatId, links) {
       await send(chatId, `❌ <b>Access Required</b>\n${LINE}\nConnect your account,\nthen send the link again.`, {
         reply_markup: {
           inline_keyboard: [
-            [{ text: "🔐 Connect My Account", callback_data: "connect" }],
-            [{ text: "🆘 Contact Support", url: SUPPORT_URL }]
+            [{ text: "🔐 Connect My Account", callback_data: "connect", style: "primary" }],
+            [{ text: "🆘 Contact Support", url: SUPPORT_URL, style: "danger" }]
           ]
         }
       });
@@ -447,13 +458,27 @@ function premiumPage(status) {
     extra: {
       reply_markup: {
         inline_keyboard: [
-          [{ text: "📋 Copy Account Number", copy_text: { text: ACCOUNT_NUMBER } }],
-          [{ text: "📋 Copy Account Name", copy_text: { text: ACCOUNT_NAME } }],
-          [{ text: `✅ I Paid ${PREMIUM_PRICE} - 1 Week`, callback_data: "paid:7" }],
+          [{ text: "📋 Copy Account Number", copy_text: { text: ACCOUNT_NUMBER }, style: "primary" }],
+          [{ text: "📋 Copy Account Name", copy_text: { text: ACCOUNT_NAME }, style: "primary" }],
+          [{ text: `✅ I Paid ${PREMIUM_PRICE} - 1 Week`, callback_data: "paid:7", style: "success" }],
         ]
       }
     }
   };
+}
+
+async function sendFreshOTP(chatId, userId, phone) {
+  const client = await openClient("");
+  const result = await client.sendCode({ apiId: API_ID, apiHash: API_HASH }, phone);
+  await dbSet("login:" + userId, JSON.stringify({
+    step: "otp",
+    phone,
+    phoneCodeHash: result.phoneCodeHash,
+    tempSession: client.session.save(),
+    t: Date.now()
+  }));
+  await client.disconnect();
+  await send(chatId, "📩 <b>New OTP Sent</b>\n▰▰▰▰▱\n\nCheck your Telegram app.\nSend the code here now within 2 minutes:");
 }
 
 module.exports = async (req, res) => {
@@ -499,7 +524,7 @@ module.exports = async (req, res) => {
       else if (data.startsWith("paid:")) {
         const days = data.split(":")[1];
         await send(ADMIN_ID, `💰 <b>Payment Claim</b>\n${LINE}\n${q.from.first_name || ""} @${q.from.username || "none"}\nUser ID: <code>${userId}</code>\nPlan: ${days} days access\n\nCheck OPay before approving.`, {
-          reply_markup: { inline_keyboard: [[{ text: "✅ Approve Payment", callback_data: `approve:${userId}:${days}` }]] }
+          reply_markup: { inline_keyboard: [[{ text: "✅ Approve Payment", callback_data: `approve:${userId}:${days}`, style: "success" }]] }
         });
         await edit(chatId, messageId, "✅ Sent for confirmation.\nYou will get a message once approved.");
       }
@@ -595,7 +620,6 @@ module.exports = async (req, res) => {
       return res.status(200).json({ ok: true });
     }
 
-    // LOGIN FLOW (state loaded reliably from DB channel)
     const loginRaw = await dbGet("login:" + userId);
     if (loginRaw && !hasLink) {
       const login = JSON.parse(loginRaw);
@@ -610,24 +634,23 @@ module.exports = async (req, res) => {
           await send(chatId, "❌ Send full phone number like:\n<code>+2348012345678</code>");
           return res.status(200).json({ ok: true });
         }
-        const client = await openClient("");
-        const result = await client.sendCode({ apiId: API_ID, apiHash: API_HASH }, cleanPhone);
-        await dbSet("login:" + userId, JSON.stringify({ step: "otp", phone: cleanPhone, phoneCodeHash: result.phoneCodeHash, tempSession: client.session.save(), t: Date.now() }));
-        await client.disconnect();
-        await send(chatId, "📩 <b>OTP Code Sent</b>\n▰▰▰▰▱\n\nCheck your Telegram app.\nSend the code here now:");
+        await sendFreshOTP(chatId, userId, cleanPhone);
         return res.status(200).json({ ok: true });
       }
       if (login.step === "otp") {
         const client = await openClient(login.tempSession);
         try {
-          await client.invoke(new Api.auth.SignIn({ phoneNumber: login.phone, phoneCodeHash: login.phoneCodeHash, phoneCode: text.replace(/\D/g, "") }));
+          await client.invoke(new Api.auth.SignIn({
+            phoneNumber: login.phone,
+            phoneCodeHash: login.phoneCodeHash,
+            phoneCode: text.replace(/\D/g, "")
+          }));
           await dbSet("session:" + userId, encrypt(client.session.save()));
           await dbDel("login:" + userId);
           await tg("deleteMessage", { chat_id: chatId, message_id: msg.message_id });
           await send(chatId, `🎉 <b>Account Connected</b>\n▰▰▰▰▰\n${LINE}\nSystem Ready. Paste post link.`);
           await client.disconnect();
 
-          // Auto-download pending private link after login
           const pendingRaw = await dbGet("pending:" + userId);
           if (pendingRaw) {
             await dbDel("pending:" + userId);
@@ -635,14 +658,20 @@ module.exports = async (req, res) => {
             await downloadLinksForUser(userId, chatId, pendingLinks);
           }
         } catch (e) {
-          if (String(e.message).includes("SESSION_PASSWORD_NEEDED")) {
+          const err = String(e.message || e);
+          if (err.includes("SESSION_PASSWORD_NEEDED")) {
             login.step = "password";
             login.tempSession = client.session.save();
             login.t = Date.now();
             await dbSet("login:" + userId, JSON.stringify(login));
             await send(chatId, "🔑 Send 2FA like this:\n<code>/pass yourpassword</code>");
+          } else if (err.includes("PHONE_CODE_EXPIRED") || err.includes("PHONE_CODE_INVALID")) {
+            await client.disconnect();
+            await send(chatId, "⚠️ Code expired or invalid. Sending a fresh code...");
+            await sendFreshOTP(chatId, userId, login.phone);
+            return res.status(200).json({ ok: true });
           } else {
-            await send(chatId, "❌ " + e.message);
+            await send(chatId, "❌ " + err);
           }
           try { await client.disconnect(); } catch (_) {}
         }
@@ -669,7 +698,7 @@ module.exports = async (req, res) => {
             await downloadLinksForUser(userId, chatId, pendingLinks);
           }
         } catch (e) {
-          await send(chatId, "❌ " + e.message);
+          await send(chatId, "❌ " + String(e.message || e));
           try { await client.disconnect(); } catch (_) {}
         }
         return res.status(200).json({ ok: true });
@@ -683,7 +712,7 @@ module.exports = async (req, res) => {
 
     if (!(await isPremium(userId))) {
       await send(chatId, `🔒 <b>Free Access Ended</b>\n${LINE}\nBuy premium to continue.`, {
-        reply_markup: { inline_keyboard: [[{ text: "💎 Buy Premium Access", callback_data: "buy" }]] }
+        reply_markup: { inline_keyboard: [[{ text: "💎 Buy Premium Access", callback_data: "buy", style: "success" }]] }
       });
       return res.status(200).json({ ok: true });
     }
